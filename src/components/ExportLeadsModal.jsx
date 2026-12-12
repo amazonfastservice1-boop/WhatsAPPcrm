@@ -319,6 +319,25 @@ export default function ExportLeadsModal({
     { wch: 22 },
   ];
 
+  const buildCategorizedSections = () => {
+    const allDefs = [
+      { id: 'Qualified', title: 'Qualified (Genuine Buyers)', tab: 'Qualified', headerBg: '#7e22ce', rowBg: '#faf5ff', list: buckets.qualified },
+      { id: 'Follow-up', title: 'Follow-up Leads', tab: 'Follow-up', headerBg: '#0e7490', rowBg: '#ecfeff', list: buckets.followUp },
+      { id: 'Meeting', title: 'Meeting Scheduled', tab: 'Meeting', headerBg: '#0369a1', rowBg: '#f0f9ff', list: buckets.meeting },
+      { id: 'No Response', title: 'No Reply / No Response (Jawab Nahi Aaya)', tab: 'No Reply', headerBg: '#334155', rowBg: '#f8fafc', list: buckets.noReply },
+      { id: 'Deal Won', title: 'Deal Won (Closed Sales)', tab: 'Won', headerBg: '#047857', rowBg: '#ecfdf5', list: buckets.won },
+      { id: 'Lost', title: 'Rejected / Lost (Unqualified)', tab: 'Lost', headerBg: '#be123c', rowBg: '#fff1f2', list: buckets.lost },
+      { id: 'Contacted', title: 'Active (Contacted / Chat Chalu)', tab: 'Active', headerBg: '#1d4ed8', rowBg: '#eff6ff', list: buckets.active },
+      { id: 'New Lead', title: 'New Leads (Naye Customers)', tab: 'New Leads', headerBg: '#b45309', rowBg: '#fffbeb', list: buckets.newLeads },
+    ];
+
+    if (categoryFilter !== 'all') {
+      const match = allDefs.find((d) => d.id === categoryFilter);
+      return match ? [match] : [{ id: categoryFilter, title: categoryFilter, tab: categoryFilter, headerBg: '#0f172a', rowBg: '#f8fafc', list: exportList }];
+    }
+    return allDefs.filter((d) => d.list.length > 0);
+  };
+
   const handleDownloadXlsx = () => {
     const wb = XLSX.utils.book_new();
 
@@ -333,22 +352,12 @@ export default function ExportLeadsModal({
     wsClients['!cols'] = colWidths;
     XLSX.utils.book_append_sheet(wb, wsClients, 'All Clients');
 
-    // 3. Separate tabs per category when All is selected
+    // 3. Separate tabs per category (Qualified, Follow-up, Meeting, No Reply, Won, Lost, Active, New Leads)
     if (categoryFilter === 'all') {
-      const extraTabs = [
-        { name: 'Qualified', list: buckets.qualified },
-        { name: 'Follow-up', list: buckets.followUp },
-        { name: 'Meeting', list: buckets.meeting },
-        { name: 'No Reply', list: buckets.noReply },
-        { name: 'Won', list: buckets.won },
-        { name: 'Lost', list: buckets.lost },
-      ];
-      extraTabs.forEach((tab) => {
-        if (tab.list.length > 0) {
-          const ws = XLSX.utils.json_to_sheet(tab.list.map(mapLeadRow));
-          ws['!cols'] = colWidths;
-          XLSX.utils.book_append_sheet(wb, ws, tab.name);
-        }
+      buildCategorizedSections().forEach((sec) => {
+        const ws = XLSX.utils.json_to_sheet(sec.list.map(mapLeadRow));
+        ws['!cols'] = colWidths;
+        XLSX.utils.book_append_sheet(wb, ws, sec.tab);
       });
     }
 
@@ -384,35 +393,54 @@ export default function ExportLeadsModal({
 
   const handleCopyForGoogleSheets = async () => {
     const summary = buildSummaryItems();
-    const rows = exportList.map(mapLeadRow);
-    const headers = rows.length > 0 ? Object.keys(rows[0]) : [];
+    const sections = buildCategorizedSections();
+    const sampleRow = mapLeadRow(exportList[0] || {});
+    const headers = Object.keys(sampleRow);
 
-    // Plain TSV fallback
+    // Plain TSV fallback with separated sections
     const tsvLines = [
-      `AmazFast WhatsApp CRM Report\t${getPeriodDisplay()}\tTotal Clients: ${rows.length}`,
+      `AmazFast WhatsApp CRM Report\t${getPeriodDisplay()}\tTotal Clients: ${exportList.length}`,
       `Category\tCount\tDetails\tDeal Value`,
       ...summary.map((s) => `${s.Category}\t${s.Count}\t${s.Details}\t${s['Deal Value']}`),
       '',
     ];
-    if (headers.length > 0) {
+    sections.forEach((sec) => {
+      tsvLines.push(`=== ${sec.title} (${sec.list.length}) ===`);
       tsvLines.push(headers.join('\t'));
-      rows.forEach((r) => {
+      sec.list.map(mapLeadRow).forEach((r) => {
         tsvLines.push(headers.map((h) => String(r[h] ?? '').replace(/[\t\r\n]+/g, ' ')).join('\t'));
       });
-    }
+      tsvLines.push('');
+    });
     const tsvText = tsvLines.join('\n');
 
-    // Rich HTML table so Google Sheets preserves colors, bold headers & borders on Ctrl+V!
+    // Rich HTML tables so Google Sheets preserves separate colored sections on Ctrl+V!
     const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const summaryColors = ['#f1f5f9', '#fef3c7', '#dbeafe', '#f3e8ff', '#cffafe', '#e0f2fe', '#e2e8f0', '#d1fae5', '#ffe4e6'];
-    const statusColors = {
-      'Qualified': '#f3e8ff',
-      'Deal Won': '#d1fae5',
-      'Lost': '#ffe4e6',
-      'Contacted': '#dbeafe',
-      'Proposal Sent': '#ffedd5',
-      'New Lead': '#fef3c7',
-    };
+
+    const sectionHtmlBlocks = sections.map((sec) => {
+      const secRows = sec.list.map(mapLeadRow);
+      return `
+        <tr><td colspan="${headers.length}"></td></tr>
+        <tr>
+          <td colspan="${headers.length}" style="background:${sec.headerBg};color:#ffffff;font-weight:bold;font-size:12px;padding:6px;">
+            ${esc(sec.title)} — ${secRows.length} Clients
+          </td>
+        </tr>
+        <tr>
+          ${headers.map((h) => `<th style="background:#0f172a;color:#ffffff;font-weight:bold;border:1px solid #cbd5e1;">${esc(h)}</th>`).join('')}
+        </tr>
+        ${secRows.map((r, idx) => `
+          <tr>
+            ${headers.map((h) => {
+              const bg = idx % 2 === 0 ? '#ffffff' : sec.rowBg;
+              const fw = h === 'Client Name' || h === 'Phone Number' ? 'font-weight:bold;' : '';
+              return `<td style="background:${bg};${fw}border:1px solid #e2e8f0;">${esc(r[h])}</td>`;
+            }).join('')}
+          </tr>
+        `).join('')}
+      `;
+    }).join('');
 
     const html = `
       <table>
@@ -433,23 +461,7 @@ export default function ExportLeadsModal({
             <td style="background:${summaryColors[i] || '#ffffff'};border:1px solid #cbd5e1;">${esc(s['Deal Value'])}</td>
           </tr>
         `).join('')}
-        <tr><td colspan="4"></td></tr>
-        ${headers.length > 0 ? `
-          <tr>
-            ${headers.map((h) => `<th style="background:#0f172a;color:#ffffff;font-weight:bold;border:1px solid #cbd5e1;">${esc(h)}</th>`).join('')}
-          </tr>
-          ${rows.map((r, idx) => `
-            <tr>
-              ${headers.map((h) => {
-                const bg = h === 'Status'
-                  ? (statusColors[r[h]] || '#ffffff')
-                  : (idx % 2 === 0 ? '#ffffff' : '#f8fafc');
-                const fw = h === 'Status' || h === 'Client Name' ? 'font-weight:bold;' : '';
-                return `<td style="background:${bg};${fw}border:1px solid #e2e8f0;">${esc(r[h])}</td>`;
-              }).join('')}
-            </tr>
-          `).join('')}
-        ` : ''}
+        ${sectionHtmlBlocks}
       </table>
     `;
 
@@ -465,21 +477,59 @@ export default function ExportLeadsModal({
         await navigator.clipboard.writeText(tsvText);
       }
       window.open('https://sheets.new', '_blank', 'noopener,noreferrer');
-      setToastMsg('Styled table copy ho gaya aur Google Sheets khul gayi! Cell A1 mein Ctrl+V dabayein.');
+      setToastMsg('Alag-alag sections copy ho gaye aur Google Sheets khul gayi! Cell A1 mein Ctrl+V dabayein.');
     } catch {
       setToastMsg('Copy nahi ho saka, please Excel (.xlsx) download karke Google Sheets mein open karein.');
     }
   };
 
-  // Portrait A4 optimized Google Doc (.doc) — 4 crisp columns so Google Docs never squishes text!
+  // Portrait A4 optimized Google Doc (.doc) — separate table per category!
   const handleDownloadGoogleDoc = () => {
     const summary = buildSummaryItems();
-    const rows = exportList.map(mapLeadRow);
+    const sections = buildCategorizedSections();
     const escHtml = (v) =>
       String(v ?? '')
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;');
+
+    const sectionTablesHtml = sections.map((sec, sIdx) => {
+      const secRows = sec.list.map(mapLeadRow);
+      return `
+        <h2 style="border-bottom: 2px solid ${sec.headerBg}; color: ${sec.headerBg};">
+          ${sIdx + 2}. ${escHtml(sec.title)} (${secRows.length})
+        </h2>
+        <table>
+          <thead>
+            <tr>
+              <th style="width:6%;">#</th>
+              <th style="width:32%;">Client &amp; Phone</th>
+              <th style="width:34%;">Status, Tags &amp; Service</th>
+              <th style="width:28%;">Agent &amp; Date</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${secRows.map((r) => `
+              <tr>
+                <td>${r['Sr #']}</td>
+                <td>
+                  <b>${escHtml(r['Client Name'])}</b><br/>
+                  <span class="muted">${escHtml(r['Phone Number'])}</span>
+                </td>
+                <td>
+                  <span class="badge" style="color:${sec.headerBg};">${escHtml(r['Status'])}</span>${r['Tags'] ? ` <span class="muted">(${escHtml(r['Tags'])})</span>` : ''}<br/>
+                  <span class="muted">${escHtml(r['Service Interest'])}</span>
+                </td>
+                <td>
+                  <b>${escHtml(r['Assigned Agent'])}</b><br/>
+                  <span class="muted">${escHtml(r['First Message Date'])}</span>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+    }).join('');
 
     const html = `<!DOCTYPE html>
 <html>
@@ -502,7 +552,7 @@ export default function ExportLeadsModal({
 <body>
   <div class="banner">
     <h1>AmazFast WhatsApp CRM — Executive Report</h1>
-    <p>Period: <b>${escHtml(getPeriodDisplay())}</b> &nbsp;|&nbsp; Total Clients: <b>${rows.length}</b> &nbsp;|&nbsp; Exported: ${escHtml(new Date().toLocaleString())}</p>
+    <p>Period: <b>${escHtml(getPeriodDisplay())}</b> &nbsp;|&nbsp; Total Clients: <b>${exportList.length}</b> &nbsp;|&nbsp; Exported: ${escHtml(new Date().toLocaleString())}</p>
   </div>
 
   <h2>1. Dashboard Summary</h2>
@@ -527,36 +577,7 @@ export default function ExportLeadsModal({
     </tbody>
   </table>
 
-  <h2>2. Clients Directory (${rows.length})</h2>
-  <table>
-    <thead>
-      <tr>
-        <th style="width:6%;">#</th>
-        <th style="width:32%;">Client &amp; Phone</th>
-        <th style="width:34%;">Status, Tags &amp; Service</th>
-        <th style="width:28%;">Agent &amp; Date</th>
-      </tr>
-    </thead>
-    <tbody>
-      ${rows.map((r) => `
-        <tr>
-          <td>${r['Sr #']}</td>
-          <td>
-            <b>${escHtml(r['Client Name'])}</b><br/>
-            <span class="muted">${escHtml(r['Phone Number'])}</span>
-          </td>
-          <td>
-            <span class="badge">${escHtml(r['Status'])}</span>${r['Tags'] ? ` <span class="muted">(${escHtml(r['Tags'])})</span>` : ''}<br/>
-            <span class="muted">${escHtml(r['Service Interest'])}</span>
-          </td>
-          <td>
-            <b>${escHtml(r['Assigned Agent'])}</b><br/>
-            <span class="muted">${escHtml(r['First Message Date'])}</span>
-          </td>
-        </tr>
-      `).join('')}
-    </tbody>
-  </table>
+  ${sectionTablesHtml}
 </body>
 </html>`;
 

@@ -510,30 +510,82 @@ export default function ExportLeadsModal({
   var ss = SpreadsheetApp.create(data.title || 'AmazFast CRM Report');
   var summarySheet = ss.getActiveSheet();
   summarySheet.setName('Summary');
-  summarySheet.appendRow(['Category', 'Count', 'Details', 'Deal Value']);
-  summarySheet.getRange(1, 1, 1, 4).setFontWeight('bold').setBackground('#0f172a').setFontColor('#ffffff');
-  data.summary.forEach(function(r) {
-    summarySheet.appendRow([r.Section, r.Count, r.Description, r.DealValue]);
-  });
-  summarySheet.autoResizeColumns(1, 4);
+  summarySheet.setHiddenGridlines(true);
 
-  function addTab(name, rows) {
+  // Executive Banner
+  summarySheet.getRange('A1:D1').merge().setValue(data.title || 'AmazFast WhatsApp CRM Report')
+    .setFontFamily('Arial').setFontSize(14).setFontWeight('bold')
+    .setBackground('#0f172a').setFontColor('#ffffff').setVerticalAlignment('middle');
+  summarySheet.setRowHeight(1, 38);
+
+  summarySheet.getRange('A2:D2').merge().setValue('Generated: ' + new Date().toLocaleString() + '  |  Total Clients: ' + (data.clients ? data.clients.length : 0))
+    .setFontFamily('Arial').setFontSize(10).setBackground('#f1f5f9').setFontColor('#475569').setVerticalAlignment('middle');
+  summarySheet.setRowHeight(2, 24);
+
+  // Summary Table Header
+  summarySheet.getRange(4, 1, 1, 4).setValues([['Category', 'Count', 'Details', 'Deal Value']])
+    .setFontFamily('Arial').setFontSize(10).setFontWeight('bold')
+    .setBackground('#065f46').setFontColor('#ffffff').setVerticalAlignment('middle');
+  summarySheet.setRowHeight(4, 28);
+
+  var rowColors = ['#f1f5f9','#fef3c7','#dbeafe','#f3e8ff','#cffafe','#e0f2fe','#e2e8f0','#d1fae5','#ffe4e6'];
+  data.summary.forEach(function(r, idx) {
+    var rowNum = 5 + idx;
+    var bg = rowColors[idx] || '#ffffff';
+    var rng = summarySheet.getRange(rowNum, 1, 1, 4);
+    rng.setValues([[r.Section, r.Count, r.Description, r.DealValue]]);
+    rng.setFontFamily('Arial').setFontSize(10).setBackground(bg).setVerticalAlignment('middle')
+       .setBorder(true, true, true, true, true, true, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
+    summarySheet.getRange(rowNum, 1, 1, 2).setFontWeight('bold');
+    summarySheet.setRowHeight(rowNum, 26);
+  });
+  summarySheet.setColumnWidth(1, 200);
+  summarySheet.setColumnWidth(2, 100);
+  summarySheet.setColumnWidth(3, 280);
+  summarySheet.setColumnWidth(4, 130);
+
+  function addTab(name, rows, tabColor) {
     if (!rows || rows.length === 0) return;
     var sh = ss.insertSheet(name);
+    if (tabColor) sh.setTabColor(tabColor);
     var headers = Object.keys(rows[0]);
-    sh.appendRow(headers);
-    sh.getRange(1, 1, 1, headers.length).setFontWeight('bold').setBackground('#065f46').setFontColor('#ffffff');
+    sh.getRange(1, 1, 1, headers.length).setValues([headers])
+      .setFontFamily('Arial').setFontSize(10).setFontWeight('bold')
+      .setBackground('#0f172a').setFontColor('#ffffff').setVerticalAlignment('middle');
+    sh.setRowHeight(1, 30);
     sh.setFrozenRows(1);
+
     var values = rows.map(function(row) {
       return headers.map(function(h) { return row[h] !== undefined ? row[h] : ''; });
     });
-    sh.getRange(2, 1, values.length, headers.length).setValues(values);
+    var dataRange = sh.getRange(2, 1, values.length, headers.length);
+    dataRange.setValues(values).setFontFamily('Arial').setFontSize(10).setVerticalAlignment('middle')
+      .setBorder(true, true, true, true, true, true, '#e2e8f0', SpreadsheetApp.BorderStyle.SOLID);
+
+    // Zebra striping & Status badge colors
+    var statusCol = headers.indexOf('Status') + 1;
+    var bgs = values.map(function(_, i) {
+      var c = i % 2 === 0 ? '#ffffff' : '#f8fafc';
+      return headers.map(function() { return c; });
+    });
+    dataRange.setBackgrounds(bgs);
+    if (statusCol > 0) {
+      var statusMap = {
+        'Qualified': '#f3e8ff', 'Deal Won': '#d1fae5', 'Lost': '#ffe4e6',
+        'Contacted': '#dbeafe', 'Proposal Sent': '#ffedd5', 'New Lead': '#fef3c7'
+      };
+      var sBgs = values.map(function(r, i) {
+        return [statusMap[r[statusCol - 1]] || (i % 2 === 0 ? '#ffffff' : '#f8fafc')];
+      });
+      sh.getRange(2, statusCol, values.length, 1).setBackgrounds(sBgs).setFontWeight('bold');
+    }
     sh.autoResizeColumns(1, headers.length);
   }
 
-  addTab('All Clients', data.clients);
+  addTab('All Clients', data.clients, '#0f172a');
+  var tabColors = { 'Qualified':'#9333ea', 'Follow-up':'#0891b2', 'Meeting':'#0284c7', 'No Reply':'#64748b', 'Won':'#059669', 'Lost':'#e11d48' };
   if (data.tabs) {
-    data.tabs.forEach(function(t) { addTab(t.name, t.rows); });
+    data.tabs.forEach(function(t) { addTab(t.name, t.rows, tabColors[t.name]); });
   }
   return ContentService.createTextOutput(JSON.stringify({ ok: true, url: ss.getUrl() })).setMimeType(ContentService.MimeType.JSON);
 }`;

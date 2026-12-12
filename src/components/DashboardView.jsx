@@ -66,6 +66,7 @@ export default function DashboardView({
   setCustomSelectedDate: setControlledCustomDate,
   selectedServiceFilter: controlledServiceFilter,
   setSelectedServiceFilter: setControlledServiceFilter,
+  onOpenExport,
 }) {
   const [localTimeRange, setLocalTimeRange] = useState('today');
   const [localCustomSelectedDate, setLocalCustomSelectedDate] = useState(() => {
@@ -1040,6 +1041,18 @@ export default function DashboardView({
             <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin text-orange-600' : ''}`} />
             <span>{isRefreshing ? 'Refreshing...' : 'Refresh'}</span>
           </button>
+
+          {/* Export Excel / CSV Button */}
+          {onOpenExport && (
+            <button
+              onClick={onOpenExport}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold rounded-xl border border-emerald-200 text-xs transition-all shadow-2xs"
+              title="Week, Month ya Status ke Hisaab se Excel / CSV Download Karein"
+            >
+              <Download className="w-3.5 h-3.5 text-emerald-600" />
+              <span>Excel / CSV</span>
+            </button>
+          )}
 
           {/* AmazFast Service Filter Dropdown */}
           <span className="text-xs font-bold text-slate-500">Service:</span>

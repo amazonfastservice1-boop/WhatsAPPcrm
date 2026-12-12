@@ -9,6 +9,7 @@ import ChannelsView from './components/ChannelsView';
 import TeamView from './components/TeamView';
 import ScheduleView from './components/ScheduleView';
 import NewLeadModal from './components/NewLeadModal';
+import ExportLeadsModal from './components/ExportLeadsModal';
 import LoginModal from './components/LoginModal';
 import { QUICK_REPLIES } from './data/mockData';
 import { socket } from './services/socket';
@@ -81,6 +82,7 @@ export default function App() {
   const [leads, setLeads] = useState([]);
   const [selectedLeadId, setSelectedLeadId] = useState(null);
   const [isNewLeadModalOpen, setIsNewLeadModalOpen] = useState(false);
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [waStatus, setWaStatus] = useState('disconnected');
   const [waUser, setWaUser] = useState(null);
   const [connectionToast, setConnectionToast] = useState(null);
@@ -1199,6 +1201,7 @@ export default function App() {
           waUser={waUser}
           onNavigateToChannels={() => setActiveTab('channels')}
           currentUser={currentUser}
+          onOpenExport={() => setIsExportModalOpen(true)}
         />
 
         {/* Dynamic Views */}
@@ -1220,6 +1223,7 @@ export default function App() {
               setCustomSelectedDate={handleDashboardCustomDateChange}
               selectedServiceFilter={dashboardServiceFilter}
               setSelectedServiceFilter={setDashboardServiceFilter}
+              onOpenExport={() => setIsExportModalOpen(true)}
             />
           )}
 
@@ -1392,6 +1396,16 @@ export default function App() {
         selectedChannel={selectedChannel}
         leads={leads}
         onOpenChat={handleOpenChat}
+      />
+
+      {/* 3b. Export Excel / CSV Modal */}
+      <ExportLeadsModal
+        isOpen={isExportModalOpen}
+        onClose={() => setIsExportModalOpen(false)}
+        leads={leads}
+        channels={channels}
+        selectedChannel={selectedChannel}
+        currentUser={currentUser}
       />
 
       {/* 4. Full-Screen Data Isolation & Login Loader */}

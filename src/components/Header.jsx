@@ -13,7 +13,8 @@ export default function Header({
   waStatus = 'disconnected',
   waUser = null,
   onNavigateToChannels,
-  currentUser
+  currentUser,
+  onOpenExport
 }) {
   const userName = currentUser?.name || 'Admin';
 
@@ -110,13 +111,14 @@ export default function Header({
           </button>
         )}
 
-        {/* Export CSV Button */}
+        {/* Export CSV / Excel Button */}
         <button 
-          onClick={() => alert('Leads file download ho gayi: amazfast_leads_export.csv')}
-          className="hidden xl:flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 transition-all shadow-2xs shrink-0"
+          onClick={onOpenExport}
+          className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 transition-all shadow-2xs shrink-0"
+          title="Export Leads to Excel / CSV"
         >
-          <Download className="w-3.5 h-3.5 text-slate-500" />
-          <span>Excel/CSV</span>
+          <Download className="w-3.5 h-3.5 text-emerald-600" />
+          <span className="hidden sm:inline">Excel/CSV</span>
         </button>
 
         {/* Add New Lead Button */}

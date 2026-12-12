@@ -8,11 +8,7 @@ import {
   Calendar,
   Copy,
   CheckCircle2,
-  ExternalLink,
-  Check,
-  Loader2,
-  Sparkles,
-  Settings
+  ExternalLink
 } from 'lucide-react';
 import {
   formatChannelDisplayName,
@@ -23,26 +19,26 @@ import {
 import { AMAZFAST_SERVICES, getServiceMeta } from '../data/servicesList';
 
 const PERIOD_OPTIONS = [
-  { id: 'today', label: 'Aaj (Today)' },
-  { id: 'yesterday', label: 'Kal (Yesterday)' },
+  { id: 'today', label: 'Aaj' },
+  { id: 'yesterday', label: 'Kal' },
   { id: 'specific_date', label: 'Specific Date' },
-  { id: 'week', label: 'Is Hafte (7d)' },
-  { id: 'month', label: 'Is Mahine (30d)' },
+  { id: 'week', label: 'Week (7d)' },
+  { id: 'month', label: 'Month (30d)' },
   { id: 'specific_month', label: 'Specific Month' },
   { id: 'custom_range', label: 'Date Range' },
-  { id: 'all', label: 'Saara Data (All)' },
+  { id: 'all', label: 'All Data' },
 ];
 
 const CATEGORY_FILTERS = [
   { id: 'all', label: 'Saari Leads (All)' },
-  { id: 'New Lead', label: '🟡 New' },
-  { id: 'Contacted', label: '🔵 Active' },
-  { id: 'Qualified', label: '🟣 Qualified' },
-  { id: 'Follow-up', label: '⏰ Follow-up' },
-  { id: 'Meeting', label: '🤝 Meeting' },
-  { id: 'No Response', label: '📵 No Reply' },
-  { id: 'Deal Won', label: '🟢 Won' },
-  { id: 'Lost', label: '🔴 Lost' },
+  { id: 'New Lead', label: 'New' },
+  { id: 'Contacted', label: 'Active' },
+  { id: 'Qualified', label: 'Qualified' },
+  { id: 'Follow-up', label: 'Follow-up' },
+  { id: 'Meeting', label: 'Meeting' },
+  { id: 'No Response', label: 'No Reply' },
+  { id: 'Deal Won', label: 'Won' },
+  { id: 'Lost', label: 'Lost' },
 ];
 
 function getStageCategory(stage) {
@@ -109,16 +105,6 @@ export default function ExportLeadsModal({
   const [channelFilter, setChannelFilter] = useState(selectedChannel || 'all');
   const [serviceFilter, setServiceFilter] = useState('all');
   const [toastMsg, setToastMsg] = useState(null);
-  const [googleScriptUrl, setGoogleScriptUrl] = useState(() => {
-    try {
-      return localStorage.getItem('crm_google_sheets_webhook') || '';
-    } catch {
-      return '';
-    }
-  });
-  const [showGoogleSetup, setShowGoogleSetup] = useState(false);
-  const [isCreatingGoogleSheet, setIsCreatingGoogleSheet] = useState(false);
-  const [createdSheetUrl, setCreatedSheetUrl] = useState(null);
 
   const reminders = useMemo(() => {
     try {
@@ -133,7 +119,6 @@ export default function ExportLeadsModal({
     if (isOpen) {
       setChannelFilter(selectedChannel || 'all');
       setToastMsg(null);
-      setCreatedSheetUrl(null);
     }
   }, [isOpen, selectedChannel]);
 
@@ -193,7 +178,6 @@ export default function ExportLeadsModal({
     return false;
   };
 
-  // Base channel + service filter
   const baseLeads = useMemo(() => {
     return leads.filter((l) => {
       if (channelFilter !== 'all' && l.channel !== channelFilter) return false;
@@ -208,20 +192,16 @@ export default function ExportLeadsModal({
     });
   }, [leads, channelFilter, serviceFilter]);
 
-  // Arrival leads (matches Dashboard Total & New)
   const arrivalLeads = useMemo(() => {
     if (period === 'all') return baseLeads;
     return baseLeads.filter((l) => matchesDateInPeriod(getLeadFirstDate(l)));
   }, [baseLeads, period, specificDate, specificMonth, startDate, endDate]);
 
-  // Status-active leads (arrived in period OR status/tag updated in period — matches Dashboard Qualified/Follow-up/Meeting/No Reply/Won/Lost)
   const statusLeads = useMemo(() => {
     if (period === 'all') return baseLeads;
     return baseLeads.filter((l) => {
       if (matchesDateInPeriod(getLeadFirstDate(l))) return true;
-      if (period === 'specific_date') {
-        return isLeadStatusActiveInPeriod(l, 'custom', specificDate);
-      }
+      if (period === 'specific_date') return isLeadStatusActiveInPeriod(l, 'custom', specificDate);
       if (period === 'today') return isLeadStatusActiveInPeriod(l, 'today');
       if (period === 'yesterday') return isLeadStatusActiveInPeriod(l, 'yesterday');
       if (period === 'week') return isLeadStatusActiveInPeriod(l, '7days');
@@ -230,7 +210,6 @@ export default function ExportLeadsModal({
     });
   }, [baseLeads, period, specificDate, specificMonth, startDate, endDate]);
 
-  // Exact Dashboard-aligned category buckets
   const buckets = useMemo(() => {
     const activeList = arrivalLeads.filter((l) => getStageCategory(l.stage) === 'Contacted');
     const qualifiedList = statusLeads.filter((l) => getStageCategory(l.stage) === 'Qualified');
@@ -268,7 +247,6 @@ export default function ExportLeadsModal({
 
   const exportList = useMemo(() => {
     if (categoryFilter === 'all') {
-      // Combine arrivalLeads + statusLeads uniquely so all categorized clients are included
       const map = new Map();
       arrivalLeads.forEach((l) => map.set(l.id, l));
       statusLeads.forEach((l) => map.set(l.id, l));
@@ -309,24 +287,20 @@ export default function ExportLeadsModal({
     'Assigned Agent': l.assignedTo || 'Unassigned',
     'First Message Date': formatDateReadable(getLeadFirstDate(l)),
     'Last Message Date': formatDateReadable(l.rawLastMessageAt || l.lastMessageAt),
-    'Last Message': (l.lastMessage || '').replace(/\r?\n/g, ' ').slice(0, 180),
   });
 
-  const buildSummaryRows = () => {
+  const buildSummaryItems = () => {
     const sumVal = (arr) => arr.reduce((acc, x) => acc + parseDealVal(x.dealValue), 0);
     return [
-      { Section: 'Report Period', Count: getPeriodDisplay(), Description: `Exported by ${currentUser?.name || 'Admin'} on ${new Date().toLocaleString()}`, DealValue: '' },
-      { Section: 'WhatsApp Line', Count: channelFilter === 'all' ? 'Saare Numbers' : (channelLookup[channelFilter] || channelFilter), Description: serviceFilter === 'all' ? 'All Services' : serviceFilter, DealValue: '' },
-      { Section: '', Count: '', Description: '', DealValue: '' },
-      { Section: 'Kul / Total', Count: buckets.total.length, Description: 'Tamaam Aayi Hui Leads', DealValue: sumVal(buckets.total) },
-      { Section: 'Naye / New', Count: buckets.newLeads.length, Description: 'Pehla Msg Aaya Hai', DealValue: sumVal(buckets.newLeads) },
-      { Section: 'Active / Contacted', Count: buckets.active.length, Description: 'Rabta Hua (Chat Chalu)', DealValue: sumVal(buckets.active) },
-      { Section: 'Genuine / Qualified', Count: buckets.qualified.length, Description: 'Genuine Quality Buyers', DealValue: sumVal(buckets.qualified) },
-      { Section: 'Follow-up', Count: buckets.followUp.length, Description: 'Follow-up Call / Message', DealValue: sumVal(buckets.followUp) },
-      { Section: 'Meeting', Count: buckets.meeting.length, Description: 'Kin Se Meeting Hai', DealValue: sumVal(buckets.meeting) },
-      { Section: 'Pending / No Reply', Count: buckets.noReply.length, Description: 'Jawab Nahi Aaya', DealValue: sumVal(buckets.noReply) },
-      { Section: 'Sales / Won', Count: buckets.won.length, Description: 'Closed Deals', DealValue: sumVal(buckets.won) },
-      { Section: 'Rejected / Lost', Count: buckets.lost.length, Description: 'Unqualified / Lost', DealValue: sumVal(buckets.lost) },
+      { Category: 'Kul / Total', Count: buckets.total.length, Details: 'Tamaam Aayi Hui Leads', 'Deal Value': sumVal(buckets.total) },
+      { Category: 'Naye / New', Count: buckets.newLeads.length, Details: 'Pehla Msg Aaya Hai', 'Deal Value': sumVal(buckets.newLeads) },
+      { Category: 'Active / Contacted', Count: buckets.active.length, Details: 'Rabta Hua (Chat Chalu)', 'Deal Value': sumVal(buckets.active) },
+      { Category: 'Genuine / Qualified', Count: buckets.qualified.length, Details: 'Genuine Quality Buyers', 'Deal Value': sumVal(buckets.qualified) },
+      { Category: 'Follow-up', Count: buckets.followUp.length, Details: 'Follow-up Call / Message', 'Deal Value': sumVal(buckets.followUp) },
+      { Category: 'Meeting', Count: buckets.meeting.length, Details: 'Kin Se Meeting Hai', 'Deal Value': sumVal(buckets.meeting) },
+      { Category: 'Pending / No Reply', Count: buckets.noReply.length, Details: 'Jawab Nahi Aaya', 'Deal Value': sumVal(buckets.noReply) },
+      { Category: 'Sales / Won', Count: buckets.won.length, Details: 'Closed Deals', 'Deal Value': sumVal(buckets.won) },
+      { Category: 'Rejected / Lost', Count: buckets.lost.length, Details: 'Unqualified / Lost', 'Deal Value': sumVal(buckets.lost) },
     ];
   };
 
@@ -343,24 +317,23 @@ export default function ExportLeadsModal({
     { wch: 16 },
     { wch: 22 },
     { wch: 22 },
-    { wch: 40 },
   ];
 
   const handleDownloadXlsx = () => {
     const wb = XLSX.utils.book_new();
 
-    // 1. Summary Sheet (matches Dashboard cards 100%)
-    const wsSummary = XLSX.utils.json_to_sheet(buildSummaryRows());
-    wsSummary['!cols'] = [{ wch: 24 }, { wch: 18 }, { wch: 36 }, { wch: 16 }];
+    // 1. Clean Summary Sheet
+    const wsSummary = XLSX.utils.json_to_sheet(buildSummaryItems());
+    wsSummary['!cols'] = [{ wch: 24 }, { wch: 12 }, { wch: 32 }, { wch: 14 }];
     XLSX.utils.book_append_sheet(wb, wsSummary, 'Summary');
 
-    // 2. Main Clients List
+    // 2. All Clients
     const mainRows = exportList.map(mapLeadRow);
     const wsClients = XLSX.utils.json_to_sheet(mainRows.length > 0 ? mainRows : [{ Info: 'No leads matched this filter' }]);
     wsClients['!cols'] = colWidths;
     XLSX.utils.book_append_sheet(wb, wsClients, 'All Clients');
 
-    // 3. Separate tabs per category when exporting All
+    // 3. Separate tabs per category when All is selected
     if (categoryFilter === 'all') {
       const extraTabs = [
         { name: 'Qualified', list: buckets.qualified },
@@ -382,34 +355,24 @@ export default function ExportLeadsModal({
     const safePeriod = getPeriodDisplay().replace(/[^a-zA-Z0-9_-]+/g, '_');
     const fileName = `AmazFast_Report_${safePeriod}.xlsx`;
     XLSX.writeFile(wb, fileName);
-    setToastMsg(`Excel file download ho gayi: ${fileName} (Google Sheets mein direct upload/open ho jayegi)`);
+    setToastMsg(`Excel file download ho gayi: ${fileName}`);
   };
 
   const handleDownloadCsv = () => {
-    const summary = buildSummaryRows();
     const rows = exportList.map(mapLeadRow);
+    if (rows.length === 0) return;
 
-    const lines = [];
-    lines.push(['SUMMARY REPORT', getPeriodDisplay(), '', ''].map(csvEscape).join(','));
-    lines.push(['Category', 'Count', 'Details', 'Deal Value'].map(csvEscape).join(','));
-    summary.slice(3).forEach((s) => {
-      lines.push([s.Section, s.Count, s.Description, s.DealValue].map(csvEscape).join(','));
-    });
-    lines.push('');
-
-    if (rows.length > 0) {
-      const headers = Object.keys(rows[0]);
-      lines.push(headers.map(csvEscape).join(','));
-      rows.forEach((r) => {
-        lines.push(headers.map((h) => csvEscape(r[h])).join(','));
-      });
-    }
+    const headers = Object.keys(rows[0]);
+    const lines = [
+      headers.map(csvEscape).join(','),
+      ...rows.map((r) => headers.map((h) => csvEscape(r[h])).join(',')),
+    ];
 
     const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     const safePeriod = getPeriodDisplay().replace(/[^a-zA-Z0-9_-]+/g, '_');
-    const fileName = `AmazFast_Report_${safePeriod}.csv`;
+    const fileName = `AmazFast_Clients_${safePeriod}.csv`;
     a.href = url;
     a.download = fileName;
     document.body.appendChild(a);
@@ -420,36 +383,97 @@ export default function ExportLeadsModal({
   };
 
   const handleCopyForGoogleSheets = async () => {
-    const summary = buildSummaryRows().slice(3);
+    const summary = buildSummaryItems();
     const rows = exportList.map(mapLeadRow);
+    const headers = rows.length > 0 ? Object.keys(rows[0]) : [];
 
-    const tsvLines = [];
-    tsvLines.push(`AmazFast CRM Report\t${getPeriodDisplay()}`);
-    tsvLines.push(`Category\tCount\tDetails\tDeal Value`);
-    summary.forEach((s) => {
-      tsvLines.push(`${s.Section}\t${s.Count}\t${s.Description}\t${s.DealValue}`);
-    });
-    tsvLines.push('');
-
-    if (rows.length > 0) {
-      const headers = Object.keys(rows[0]);
+    // Plain TSV fallback
+    const tsvLines = [
+      `AmazFast WhatsApp CRM Report\t${getPeriodDisplay()}\tTotal Clients: ${rows.length}`,
+      `Category\tCount\tDetails\tDeal Value`,
+      ...summary.map((s) => `${s.Category}\t${s.Count}\t${s.Details}\t${s['Deal Value']}`),
+      '',
+    ];
+    if (headers.length > 0) {
       tsvLines.push(headers.join('\t'));
       rows.forEach((r) => {
         tsvLines.push(headers.map((h) => String(r[h] ?? '').replace(/[\t\r\n]+/g, ' ')).join('\t'));
       });
     }
+    const tsvText = tsvLines.join('\n');
+
+    // Rich HTML table so Google Sheets preserves colors, bold headers & borders on Ctrl+V!
+    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const summaryColors = ['#f1f5f9', '#fef3c7', '#dbeafe', '#f3e8ff', '#cffafe', '#e0f2fe', '#e2e8f0', '#d1fae5', '#ffe4e6'];
+    const statusColors = {
+      'Qualified': '#f3e8ff',
+      'Deal Won': '#d1fae5',
+      'Lost': '#ffe4e6',
+      'Contacted': '#dbeafe',
+      'Proposal Sent': '#ffedd5',
+      'New Lead': '#fef3c7',
+    };
+
+    const html = `
+      <table>
+        <tr>
+          <td colspan="4" style="background:#0f172a;color:#ffffff;font-weight:bold;font-size:14px;padding:8px;">AmazFast WhatsApp CRM — ${esc(getPeriodDisplay())}</td>
+        </tr>
+        <tr>
+          <th style="background:#065f46;color:#ffffff;font-weight:bold;border:1px solid #cbd5e1;">Category</th>
+          <th style="background:#065f46;color:#ffffff;font-weight:bold;border:1px solid #cbd5e1;">Count</th>
+          <th style="background:#065f46;color:#ffffff;font-weight:bold;border:1px solid #cbd5e1;">Details</th>
+          <th style="background:#065f46;color:#ffffff;font-weight:bold;border:1px solid #cbd5e1;">Deal Value</th>
+        </tr>
+        ${summary.map((s, i) => `
+          <tr>
+            <td style="background:${summaryColors[i] || '#ffffff'};font-weight:bold;border:1px solid #cbd5e1;">${esc(s.Category)}</td>
+            <td style="background:${summaryColors[i] || '#ffffff'};font-weight:bold;border:1px solid #cbd5e1;">${esc(s.Count)}</td>
+            <td style="background:${summaryColors[i] || '#ffffff'};border:1px solid #cbd5e1;">${esc(s.Details)}</td>
+            <td style="background:${summaryColors[i] || '#ffffff'};border:1px solid #cbd5e1;">${esc(s['Deal Value'])}</td>
+          </tr>
+        `).join('')}
+        <tr><td colspan="4"></td></tr>
+        ${headers.length > 0 ? `
+          <tr>
+            ${headers.map((h) => `<th style="background:#0f172a;color:#ffffff;font-weight:bold;border:1px solid #cbd5e1;">${esc(h)}</th>`).join('')}
+          </tr>
+          ${rows.map((r, idx) => `
+            <tr>
+              ${headers.map((h) => {
+                const bg = h === 'Status'
+                  ? (statusColors[r[h]] || '#ffffff')
+                  : (idx % 2 === 0 ? '#ffffff' : '#f8fafc');
+                const fw = h === 'Status' || h === 'Client Name' ? 'font-weight:bold;' : '';
+                return `<td style="background:${bg};${fw}border:1px solid #e2e8f0;">${esc(r[h])}</td>`;
+              }).join('')}
+            </tr>
+          `).join('')}
+        ` : ''}
+      </table>
+    `;
 
     try {
-      await navigator.clipboard.writeText(tsvLines.join('\n'));
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        await navigator.clipboard.write([
+          new ClipboardItem({
+            'text/html': new Blob([html], { type: 'text/html' }),
+            'text/plain': new Blob([tsvText], { type: 'text/plain' }),
+          }),
+        ]);
+      } else {
+        await navigator.clipboard.writeText(tsvText);
+      }
       window.open('https://sheets.new', '_blank', 'noopener,noreferrer');
-      setToastMsg('Data copy ho gaya aur Google Sheets khul gayi! Sheet mein click karke Ctrl+V dabayein.');
+      setToastMsg('Styled table copy ho gaya aur Google Sheets khul gayi! Cell A1 mein Ctrl+V dabayein.');
     } catch {
       setToastMsg('Copy nahi ho saka, please Excel (.xlsx) download karke Google Sheets mein open karein.');
     }
   };
 
+  // Portrait A4 optimized Google Doc (.doc) — 4 crisp columns so Google Docs never squishes text!
   const handleDownloadGoogleDoc = () => {
-    const summary = buildSummaryRows().slice(3);
+    const summary = buildSummaryItems();
     const rows = exportList.map(mapLeadRow);
     const escHtml = (v) =>
       String(v ?? '')
@@ -461,31 +485,76 @@ export default function ExportLeadsModal({
 <html>
 <head><meta charset="utf-8"><title>AmazFast CRM Report - ${escHtml(getPeriodDisplay())}</title>
 <style>
-  body { font-family: Arial, sans-serif; color: #1e293b; padding: 24px; }
-  h1 { color: #0f172a; font-size: 20px; margin-bottom: 4px; }
-  .meta { color: #475569; font-size: 12px; margin-bottom: 18px; }
-  h2 { font-size: 15px; color: #065f46; margin-top: 20px; margin-bottom: 8px; }
-  table { border-collapse: collapse; width: 100%; margin-bottom: 20px; font-size: 11px; }
-  th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }
-  th { background-color: #0f172a; color: #ffffff; font-weight: bold; }
+  @page { size: A4 portrait; margin: 16mm; }
+  body { font-family: Arial, Helvetica, sans-serif; color: #1e293b; font-size: 11px; line-height: 1.45; }
+  .banner { background-color: #0f172a; color: #ffffff; padding: 14px 18px; margin-bottom: 14px; }
+  .banner h1 { margin: 0 0 4px 0; font-size: 18px; letter-spacing: -0.2px; }
+  .banner p { margin: 0; font-size: 11px; color: #cbd5e1; }
+  h2 { font-size: 13px; color: #0f172a; border-bottom: 2px solid #059669; padding-bottom: 4px; margin: 18px 0 8px 0; text-transform: uppercase; }
+  table { width: 100%; border-collapse: collapse; margin-bottom: 16px; }
+  th { background-color: #f1f5f9; color: #0f172a; font-weight: bold; text-align: left; padding: 7px 8px; border: 1px solid #cbd5e1; font-size: 10px; }
+  td { padding: 7px 8px; border: 1px solid #e2e8f0; vertical-align: top; font-size: 10px; }
   tr:nth-child(even) td { background-color: #f8fafc; }
+  .badge { font-weight: bold; color: #065f46; }
+  .muted { color: #64748b; font-size: 9px; }
 </style>
 </head>
 <body>
-  <h1>AmazFast WhatsApp CRM Report</h1>
-  <div class="meta">Period: <b>${escHtml(getPeriodDisplay())}</b> | Exported: ${escHtml(new Date().toLocaleString())} | Total Clients: <b>${rows.length}</b></div>
-  <h2>Dashboard Summary</h2>
+  <div class="banner">
+    <h1>AmazFast WhatsApp CRM — Executive Report</h1>
+    <p>Period: <b>${escHtml(getPeriodDisplay())}</b> &nbsp;|&nbsp; Total Clients: <b>${rows.length}</b> &nbsp;|&nbsp; Exported: ${escHtml(new Date().toLocaleString())}</p>
+  </div>
+
+  <h2>1. Dashboard Summary</h2>
   <table>
-    <thead><tr><th>Category</th><th>Count</th><th>Description</th><th>Deal Value</th></tr></thead>
+    <thead>
+      <tr>
+        <th style="width:28%;">Category</th>
+        <th style="width:14%;">Count</th>
+        <th style="width:40%;">Details</th>
+        <th style="width:18%;">Deal Value</th>
+      </tr>
+    </thead>
     <tbody>
-      ${summary.map((s) => `<tr><td><b>${escHtml(s.Section)}</b></td><td><b>${escHtml(s.Count)}</b></td><td>${escHtml(s.Description)}</td><td>${escHtml(s.DealValue)}</td></tr>`).join('')}
+      ${summary.map((s) => `
+        <tr>
+          <td><b>${escHtml(s.Category)}</b></td>
+          <td class="badge">${escHtml(s.Count)}</td>
+          <td>${escHtml(s.Details)}</td>
+          <td>${escHtml(s['Deal Value'])}</td>
+        </tr>
+      `).join('')}
     </tbody>
   </table>
-  <h2>Clients List (${rows.length})</h2>
+
+  <h2>2. Clients Directory (${rows.length})</h2>
   <table>
-    <thead><tr><th>#</th><th>Client Name</th><th>Phone Number</th><th>Status</th><th>Tags</th><th>Service</th><th>Agent</th><th>First Message</th></tr></thead>
+    <thead>
+      <tr>
+        <th style="width:6%;">#</th>
+        <th style="width:32%;">Client &amp; Phone</th>
+        <th style="width:34%;">Status, Tags &amp; Service</th>
+        <th style="width:28%;">Agent &amp; Date</th>
+      </tr>
+    </thead>
     <tbody>
-      ${rows.map((r) => `<tr><td>${r['Sr #']}</td><td>${escHtml(r['Client Name'])}</td><td>${escHtml(r['Phone Number'])}</td><td>${escHtml(r['Status'])}</td><td>${escHtml(r['Tags'])}</td><td>${escHtml(r['Service Interest'])}</td><td>${escHtml(r['Assigned Agent'])}</td><td>${escHtml(r['First Message Date'])}</td></tr>`).join('')}
+      ${rows.map((r) => `
+        <tr>
+          <td>${r['Sr #']}</td>
+          <td>
+            <b>${escHtml(r['Client Name'])}</b><br/>
+            <span class="muted">${escHtml(r['Phone Number'])}</span>
+          </td>
+          <td>
+            <span class="badge">${escHtml(r['Status'])}</span>${r['Tags'] ? ` <span class="muted">(${escHtml(r['Tags'])})</span>` : ''}<br/>
+            <span class="muted">${escHtml(r['Service Interest'])}</span>
+          </td>
+          <td>
+            <b>${escHtml(r['Assigned Agent'])}</b><br/>
+            <span class="muted">${escHtml(r['First Message Date'])}</span>
+          </td>
+        </tr>
+      `).join('')}
     </tbody>
   </table>
 </body>
@@ -495,154 +564,14 @@ export default function ExportLeadsModal({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     const safePeriod = getPeriodDisplay().replace(/[^a-zA-Z0-9_-]+/g, '_');
-    const fileName = `AmazFast_GoogleDoc_${safePeriod}.doc`;
+    const fileName = `AmazFast_Report_${safePeriod}.doc`;
     a.href = url;
     a.download = fileName;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    setToastMsg(`Google Doc (.doc) download ho gayi: ${fileName}`);
-  };
-
-  const APPS_SCRIPT_CODE = `function doPost(e) {
-  var data = JSON.parse(e.postData.contents);
-  var ss = SpreadsheetApp.create(data.title || 'AmazFast CRM Report');
-  var summarySheet = ss.getActiveSheet();
-  summarySheet.setName('Summary');
-  summarySheet.setHiddenGridlines(true);
-
-  // Executive Banner
-  summarySheet.getRange('A1:D1').merge().setValue(data.title || 'AmazFast WhatsApp CRM Report')
-    .setFontFamily('Arial').setFontSize(14).setFontWeight('bold')
-    .setBackground('#0f172a').setFontColor('#ffffff').setVerticalAlignment('middle');
-  summarySheet.setRowHeight(1, 38);
-
-  summarySheet.getRange('A2:D2').merge().setValue('Generated: ' + new Date().toLocaleString() + '  |  Total Clients: ' + (data.clients ? data.clients.length : 0))
-    .setFontFamily('Arial').setFontSize(10).setBackground('#f1f5f9').setFontColor('#475569').setVerticalAlignment('middle');
-  summarySheet.setRowHeight(2, 24);
-
-  // Summary Table Header
-  summarySheet.getRange(4, 1, 1, 4).setValues([['Category', 'Count', 'Details', 'Deal Value']])
-    .setFontFamily('Arial').setFontSize(10).setFontWeight('bold')
-    .setBackground('#065f46').setFontColor('#ffffff').setVerticalAlignment('middle');
-  summarySheet.setRowHeight(4, 28);
-
-  var rowColors = ['#f1f5f9','#fef3c7','#dbeafe','#f3e8ff','#cffafe','#e0f2fe','#e2e8f0','#d1fae5','#ffe4e6'];
-  data.summary.forEach(function(r, idx) {
-    var rowNum = 5 + idx;
-    var bg = rowColors[idx] || '#ffffff';
-    var rng = summarySheet.getRange(rowNum, 1, 1, 4);
-    rng.setValues([[r.Section, r.Count, r.Description, r.DealValue]]);
-    rng.setFontFamily('Arial').setFontSize(10).setBackground(bg).setVerticalAlignment('middle')
-       .setBorder(true, true, true, true, true, true, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
-    summarySheet.getRange(rowNum, 1, 1, 2).setFontWeight('bold');
-    summarySheet.setRowHeight(rowNum, 26);
-  });
-  summarySheet.setColumnWidth(1, 200);
-  summarySheet.setColumnWidth(2, 100);
-  summarySheet.setColumnWidth(3, 280);
-  summarySheet.setColumnWidth(4, 130);
-
-  function addTab(name, rows, tabColor) {
-    if (!rows || rows.length === 0) return;
-    var sh = ss.insertSheet(name);
-    if (tabColor) sh.setTabColor(tabColor);
-    var headers = Object.keys(rows[0]);
-    sh.getRange(1, 1, 1, headers.length).setValues([headers])
-      .setFontFamily('Arial').setFontSize(10).setFontWeight('bold')
-      .setBackground('#0f172a').setFontColor('#ffffff').setVerticalAlignment('middle');
-    sh.setRowHeight(1, 30);
-    sh.setFrozenRows(1);
-
-    var values = rows.map(function(row) {
-      return headers.map(function(h) { return row[h] !== undefined ? row[h] : ''; });
-    });
-    var dataRange = sh.getRange(2, 1, values.length, headers.length);
-    dataRange.setValues(values).setFontFamily('Arial').setFontSize(10).setVerticalAlignment('middle')
-      .setBorder(true, true, true, true, true, true, '#e2e8f0', SpreadsheetApp.BorderStyle.SOLID);
-
-    // Zebra striping & Status badge colors
-    var statusCol = headers.indexOf('Status') + 1;
-    var bgs = values.map(function(_, i) {
-      var c = i % 2 === 0 ? '#ffffff' : '#f8fafc';
-      return headers.map(function() { return c; });
-    });
-    dataRange.setBackgrounds(bgs);
-    if (statusCol > 0) {
-      var statusMap = {
-        'Qualified': '#f3e8ff', 'Deal Won': '#d1fae5', 'Lost': '#ffe4e6',
-        'Contacted': '#dbeafe', 'Proposal Sent': '#ffedd5', 'New Lead': '#fef3c7'
-      };
-      var sBgs = values.map(function(r, i) {
-        return [statusMap[r[statusCol - 1]] || (i % 2 === 0 ? '#ffffff' : '#f8fafc')];
-      });
-      sh.getRange(2, statusCol, values.length, 1).setBackgrounds(sBgs).setFontWeight('bold');
-    }
-    sh.autoResizeColumns(1, headers.length);
-  }
-
-  addTab('All Clients', data.clients, '#0f172a');
-  var tabColors = { 'Qualified':'#9333ea', 'Follow-up':'#0891b2', 'Meeting':'#0284c7', 'No Reply':'#64748b', 'Won':'#059669', 'Lost':'#e11d48' };
-  if (data.tabs) {
-    data.tabs.forEach(function(t) { addTab(t.name, t.rows, tabColors[t.name]); });
-  }
-  return ContentService.createTextOutput(JSON.stringify({ ok: true, url: ss.getUrl() })).setMimeType(ContentService.MimeType.JSON);
-}`;
-
-  const handleSaveGoogleUrl = (val) => {
-    setGoogleScriptUrl(val);
-    try {
-      localStorage.setItem('crm_google_sheets_webhook', val.trim());
-    } catch {}
-  };
-
-  const handleAutoCreateGoogleSheet = async () => {
-    const cleanUrl = googleScriptUrl.trim();
-    if (!cleanUrl || !cleanUrl.startsWith('https://script.google.com/')) {
-      setShowGoogleSetup(true);
-      setToastMsg('Pehle neeche 1-Time Google Setup mein apna Apps Script Web App URL paste karein.');
-      return;
-    }
-
-    setIsCreatingGoogleSheet(true);
-    setCreatedSheetUrl(null);
-    try {
-      const payload = {
-        title: `AmazFast Report - ${getPeriodDisplay()}`,
-        summary: buildSummaryRows().slice(3),
-        clients: exportList.map(mapLeadRow),
-        tabs: categoryFilter === 'all'
-          ? [
-              { name: 'Qualified', rows: buckets.qualified.map(mapLeadRow) },
-              { name: 'Follow-up', rows: buckets.followUp.map(mapLeadRow) },
-              { name: 'Meeting', rows: buckets.meeting.map(mapLeadRow) },
-              { name: 'No Reply', rows: buckets.noReply.map(mapLeadRow) },
-              { name: 'Won', rows: buckets.won.map(mapLeadRow) },
-              { name: 'Lost', rows: buckets.lost.map(mapLeadRow) },
-            ].filter((t) => t.rows.length > 0)
-          : [],
-      };
-
-      const res = await fetch(cleanUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify(payload),
-      });
-      const json = await res.json();
-      if (json?.url) {
-        setCreatedSheetUrl(json.url);
-        setToastMsg('Google Sheet automatically ban gayi hai!');
-        window.open(json.url, '_blank', 'noopener,noreferrer');
-      } else {
-        setToastMsg('Google Sheet ban gayi, lekin URL wapas nahi aaya. Google Drive check karein.');
-      }
-    } catch (err) {
-      setToastMsg('Google Apps Script error: URL aur "Anyone" access check karein.');
-      setShowGoogleSetup(true);
-    } finally {
-      setIsCreatingGoogleSheet(false);
-    }
+    setToastMsg(`Clean Google Doc (.doc) download ho gayi: ${fileName}`);
   };
 
   if (!isOpen) return null;
@@ -653,39 +582,35 @@ export default function ExportLeadsModal({
       onClick={onClose}
     >
       <div
-        className="bg-white rounded-2xl w-full max-w-2xl max-h-[92vh] overflow-hidden shadow-2xl border border-slate-200 flex flex-col animate-scale-in"
+        className="bg-white rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-hidden shadow-2xl border border-slate-200 flex flex-col animate-scale-in"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Clean Header */}
-        <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-xs">
+        {/* Minimal Clean Header */}
+        <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-slate-900 text-white flex items-center justify-center">
               <FileSpreadsheet className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-sm sm:text-base font-extrabold text-slate-900">
-                SpreadSheet / Google Sheets Report
-              </h2>
-              <p className="text-[11px] text-slate-500 font-medium">
-                Date aur Status chunein — Summary + saare client numbers sheet mein milenge
-              </p>
+              <h2 className="text-base font-extrabold text-slate-900">Export Reports</h2>
+              <p className="text-xs text-slate-500">Excel, Google Sheets &amp; Google Docs</p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-all"
+            className="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-all"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Clean Spacious Body */}
-        <div className="p-5 overflow-y-auto space-y-5 flex-1">
+        <div className="p-6 overflow-y-auto space-y-5 flex-1">
           {/* 1. Date / Period */}
-          <div className="space-y-2.5">
-            <label className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-              <Calendar className="w-3.5 h-3.5 text-emerald-600" />
-              1. Date / Waqt Chunein
+          <div className="space-y-2">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+              <Calendar className="w-3.5 h-3.5 text-slate-600" />
+              Select Date / Period
             </label>
             <div className="flex flex-wrap gap-1.5">
               {PERIOD_OPTIONS.map((opt) => (
@@ -693,10 +618,10 @@ export default function ExportLeadsModal({
                   key={opt.id}
                   type="button"
                   onClick={() => setPeriod(opt.id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
                     period === opt.id
                       ? 'bg-slate-900 border-slate-900 text-white'
-                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                      : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
                   }`}
                 >
                   {opt.label}
@@ -705,63 +630,56 @@ export default function ExportLeadsModal({
             </div>
 
             {period === 'specific_date' && (
-              <div className="flex items-center gap-2 pt-1">
-                <span className="text-xs font-bold text-slate-600">Taareekh:</span>
+              <div className="pt-1">
                 <input
                   type="date"
                   value={specificDate}
                   onChange={(e) => setSpecificDate(e.target.value)}
-                  className="px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-slate-900 focus:outline-none focus:border-emerald-500"
+                  className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-800"
                 />
               </div>
             )}
 
             {period === 'specific_month' && (
-              <div className="flex items-center gap-2 pt-1">
-                <span className="text-xs font-bold text-slate-600">Mahina:</span>
+              <div className="pt-1">
                 <input
                   type="month"
                   value={specificMonth}
                   onChange={(e) => setSpecificMonth(e.target.value)}
-                  className="px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-slate-900 focus:outline-none focus:border-emerald-500"
+                  className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-800"
                 />
               </div>
             )}
 
             {period === 'custom_range' && (
-              <div className="flex flex-wrap items-center gap-3 pt-1">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-xs font-bold text-slate-600">From:</span>
-                  <input
-                    type="date"
-                    value={startDate}
-                    onChange={(e) => setStartDate(e.target.value)}
-                    className="px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-slate-900"
-                  />
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-xs font-bold text-slate-600">To:</span>
-                  <input
-                    type="date"
-                    value={endDate}
-                    onChange={(e) => setEndDate(e.target.value)}
-                    className="px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-slate-900"
-                  />
-                </div>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-800"
+                />
+                <span className="text-xs text-slate-400">to</span>
+                <input
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-800"
+                />
               </div>
             )}
           </div>
 
-          {/* 2. Channel + Service + Status Dropdowns (Clean 3-column grid, zero clutter) */}
+          {/* 2. Clean 3 Dropdown Filters */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 mb-1 block">
-                Client Status
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1 block">
+                Status
               </label>
               <select
                 value={categoryFilter}
                 onChange={(e) => setCategoryFilter(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-500"
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:border-slate-400"
               >
                 {CATEGORY_FILTERS.map((cf) => (
                   <option key={cf.id} value={cf.id}>{cf.label}</option>
@@ -770,31 +688,31 @@ export default function ExportLeadsModal({
             </div>
 
             <div>
-              <label className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 mb-1 block">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1 block">
                 WhatsApp Line
               </label>
               <select
                 value={channelFilter}
                 onChange={(e) => setChannelFilter(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-500"
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:border-slate-400"
               >
-                <option value="all">🌐 Saare Numbers</option>
+                <option value="all">Saare Numbers</option>
                 {channels.filter((c) => c.id !== 'all').map((c) => (
-                  <option key={c.id} value={c.id}>{c.flag} {formatChannelDisplayName(c)}</option>
+                  <option key={c.id} value={c.id}>{formatChannelDisplayName(c)}</option>
                 ))}
               </select>
             </div>
 
             <div>
-              <label className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 mb-1 block">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1 block">
                 Service
               </label>
               <select
                 value={serviceFilter}
                 onChange={(e) => setServiceFilter(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-500"
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:border-slate-400"
               >
-                <option value="all">💼 Saari Services</option>
+                <option value="all">Saari Services</option>
                 {AMAZFAST_SERVICES.map((s) => (
                   <option key={s.id} value={s.shortLabel}>{s.label}</option>
                 ))}
@@ -802,143 +720,79 @@ export default function ExportLeadsModal({
             </div>
           </div>
 
-          {/* 3. Clean 9-Card Summary Grid (Exact numbers that go into Google Sheets Summary) */}
-          <div className="space-y-2">
+          {/* 3. Clean Minimal Summary Card */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-                3. Sheet Summary Preview ({getPeriodDisplay()})
-              </span>
-              <span className="text-xs font-extrabold text-emerald-700">
-                Export Rows: {exportList.length} Clients
+              <span className="text-xs font-bold text-slate-600">{getPeriodDisplay()}</span>
+              <span className="text-xs font-extrabold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
+                {exportList.length} Clients Ready
               </span>
             </div>
 
             <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
               {[
-                { label: '📊 Total', count: buckets.total.length, cls: 'bg-slate-50 border-slate-200 text-slate-900' },
-                { label: '🟡 New', count: buckets.newLeads.length, cls: 'bg-amber-50/70 border-amber-200 text-amber-900' },
-                { label: '🔵 Active', count: buckets.active.length, cls: 'bg-blue-50/70 border-blue-200 text-blue-900' },
-                { label: '🟣 Qualified', count: buckets.qualified.length, cls: 'bg-purple-50/70 border-purple-200 text-purple-900' },
-                { label: '⏰ Follow-up', count: buckets.followUp.length, cls: 'bg-cyan-50/70 border-cyan-200 text-cyan-900' },
-                { label: '🤝 Meeting', count: buckets.meeting.length, cls: 'bg-sky-50/70 border-sky-200 text-sky-900' },
-                { label: '📵 No Reply', count: buckets.noReply.length, cls: 'bg-slate-100 border-slate-200 text-slate-800' },
-                { label: '🟢 Won', count: buckets.won.length, cls: 'bg-emerald-50/70 border-emerald-200 text-emerald-900' },
-                { label: '🔴 Lost', count: buckets.lost.length, cls: 'bg-rose-50/70 border-rose-200 text-rose-900' },
+                { label: 'Total', count: buckets.total.length },
+                { label: 'New', count: buckets.newLeads.length },
+                { label: 'Active', count: buckets.active.length },
+                { label: 'Qualified', count: buckets.qualified.length },
+                { label: 'Follow-up', count: buckets.followUp.length },
+                { label: 'Meeting', count: buckets.meeting.length },
+                { label: 'No Reply', count: buckets.noReply.length },
+                { label: 'Won', count: buckets.won.length },
+                { label: 'Lost', count: buckets.lost.length },
               ].map((item) => (
-                <div key={item.label} className={`rounded-xl border px-3 py-2 ${item.cls}`}>
-                  <div className="text-[10px] font-bold opacity-80 truncate">{item.label}</div>
-                  <div className="text-base font-black leading-tight mt-0.5">{item.count}</div>
+                <div key={item.label} className="bg-white rounded-lg border border-slate-200/80 px-3 py-2">
+                  <div className="text-[10px] font-semibold text-slate-500">{item.label}</div>
+                  <div className="text-sm font-extrabold text-slate-900">{item.count}</div>
                 </div>
               ))}
             </div>
           </div>
 
           {toastMsg && (
-            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold">
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span>{toastMsg}</span>
               </div>
               <a
-                href={createdSheetUrl || 'https://sheets.new'}
+                href="https://sheets.new"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold hover:bg-emerald-700 shrink-0"
               >
-                <span>{createdSheetUrl ? 'Open Created Sheet' : 'Open Google Sheets'}</span>
+                <span>Open Sheet</span>
                 <ExternalLink className="w-3 h-3" />
               </a>
-            </div>
-          )}
-
-          {/* Optional 1-Time Google Apps Script Auto-Create Setup */}
-          {showGoogleSetup && (
-            <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-3.5 space-y-2.5 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="font-extrabold text-blue-950">1-Time Google Auto-Sheet Setup (Sirf 1 Minute)</span>
-                <button
-                  type="button"
-                  onClick={() => setShowGoogleSetup(false)}
-                  className="text-[11px] font-bold text-blue-700 hover:underline"
-                >
-                  Hide
-                </button>
-              </div>
-              <ol className="list-decimal pl-4 space-y-1 text-[11px] text-blue-900 font-medium">
-                <li>
-                  <a href="https://script.new" target="_blank" rel="noopener noreferrer" className="underline font-bold">script.new</a> kholein aur neeche wala code paste karein.
-                </li>
-                <li><b>Deploy → New deployment → Web app</b> (Execute as: <b>Me</b>, Who has access: <b>Anyone</b>).</li>
-                <li>Web App URL copy karke yahan paste karein — phir hamesha 1 click par Google Sheet khud ban jayegi!</li>
-              </ol>
-              <div className="flex gap-2">
-                <input
-                  type="url"
-                  value={googleScriptUrl}
-                  onChange={(e) => handleSaveGoogleUrl(e.target.value)}
-                  placeholder="https://script.google.com/macros/s/.../exec"
-                  className="flex-1 px-3 py-1.5 bg-white border border-blue-300 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:border-blue-500"
-                />
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await navigator.clipboard.writeText(APPS_SCRIPT_CODE);
-                    setToastMsg('Apps Script code copy ho gaya! script.new mein paste karein.');
-                  }}
-                  className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px] shrink-0"
-                >
-                  Copy Script
-                </button>
-              </div>
             </div>
           )}
         </div>
 
         {/* Clean Action Footer */}
-        <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
+        <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={handleCopyForGoogleSheets}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 transition-all"
-              title="Data copy karein aur seedha sheets.new kholein"
+              onClick={handleDownloadCsv}
+              className="px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 transition-all"
             >
-              <Copy className="w-3.5 h-3.5 text-slate-600" />
-              <span>Copy &amp; Open Sheets</span>
+              CSV
             </button>
             <button
               type="button"
-              onClick={() => setShowGoogleSetup((v) => !v)}
-              className="p-2 rounded-xl text-slate-500 hover:text-slate-800 hover:bg-slate-200/70 transition-all"
-              title="Google Auto-Sheet Setup"
+              onClick={handleDownloadGoogleDoc}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-800 bg-white border border-slate-200 hover:bg-slate-100 transition-all"
             >
-              <Settings className="w-3.5 h-3.5" />
+              <FileText className="w-3.5 h-3.5 text-blue-600" />
+              <span>Google Doc</span>
             </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={handleDownloadCsv}
-              className="flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 transition-all"
-            >
-              <FileText className="w-3.5 h-3.5 text-orange-600" />
-              <span>CSV</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleDownloadGoogleDoc}
-              className="flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-bold text-blue-700 bg-blue-50 border border-blue-200 hover:bg-blue-100 transition-all"
-            >
-              <FileText className="w-3.5 h-3.5 text-blue-600" />
-              <span>Google Doc</span>
-            </button>
-
-            <button
-              type="button"
               onClick={handleDownloadXlsx}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-300 hover:bg-emerald-100 transition-all"
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 transition-all"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Excel (.xlsx)</span>
@@ -946,16 +800,11 @@ export default function ExportLeadsModal({
 
             <button
               type="button"
-              disabled={isCreatingGoogleSheet}
-              onClick={handleAutoCreateGoogleSheet}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold text-white bg-emerald-600 hover:bg-emerald-700 shadow-sm transition-all disabled:opacity-60"
+              onClick={handleCopyForGoogleSheets}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 shadow-xs transition-all"
             >
-              {isCreatingGoogleSheet ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Sparkles className="w-3.5 h-3.5" />
-              )}
-              <span>{isCreatingGoogleSheet ? 'Ban Rahi Hai...' : 'Auto Google Sheet'}</span>
+              <Copy className="w-3.5 h-3.5" />
+              <span>Copy &amp; Open Google Sheet</span>
             </button>
           </div>
         </div>

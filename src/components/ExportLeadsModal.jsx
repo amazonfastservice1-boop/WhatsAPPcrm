@@ -6,42 +6,40 @@ import {
   FileSpreadsheet,
   FileText,
   Calendar,
-  Filter,
+  Copy,
   CheckCircle2,
-  Users,
-  Sparkles,
+  ExternalLink,
   Check
 } from 'lucide-react';
 import {
   formatChannelDisplayName,
   parseLeadDate,
   getLeadFirstDate,
-  isLeadToday,
-  isLeadYesterday,
-  isLeadWithinDays
+  isLeadStatusActiveInPeriod
 } from '../utils/leadFilters';
 import { AMAZFAST_SERVICES, getServiceMeta } from '../data/servicesList';
 
-const STATUS_OPTIONS = [
-  { id: 'New Lead', label: 'New Lead', sub: 'Naye Customers', dot: 'bg-amber-400', activeCls: 'bg-amber-50 border-amber-400 text-amber-900' },
-  { id: 'Contacted', label: 'Contacted', sub: 'Rabta Hua', dot: 'bg-blue-500', activeCls: 'bg-blue-50 border-blue-400 text-blue-900' },
-  { id: 'Qualified', label: 'Qualified', sub: 'Quality Leads', dot: 'bg-purple-500', activeCls: 'bg-purple-50 border-purple-400 text-purple-900' },
-  { id: 'Proposal Sent', label: 'Proposal Sent', sub: 'Offer Bheji', dot: 'bg-orange-500', activeCls: 'bg-orange-50 border-orange-400 text-orange-900' },
-  { id: 'Deal Won', label: 'Deal Won', sub: 'Closed Deals', dot: 'bg-emerald-500', activeCls: 'bg-emerald-50 border-emerald-400 text-emerald-900' },
-  { id: 'Lost', label: 'Unqualified / Lost', sub: 'Disqualified', dot: 'bg-rose-500', activeCls: 'bg-rose-50 border-rose-400 text-rose-900' },
-  { id: 'Follow-up', label: 'Follow-up', sub: 'Tag / Reminder', dot: 'bg-cyan-500', activeCls: 'bg-cyan-50 border-cyan-400 text-cyan-900' },
-  { id: 'Meeting', label: 'Meeting', sub: 'Call / Zoom', dot: 'bg-sky-500', activeCls: 'bg-sky-50 border-sky-400 text-sky-900' },
-  { id: 'No Response', label: 'No Response', sub: 'Jawab Nahi', dot: 'bg-slate-500', activeCls: 'bg-slate-100 border-slate-400 text-slate-900' },
+const PERIOD_OPTIONS = [
+  { id: 'today', label: 'Aaj (Today)' },
+  { id: 'yesterday', label: 'Kal (Yesterday)' },
+  { id: 'specific_date', label: 'Specific Date' },
+  { id: 'week', label: 'Is Hafte (7d)' },
+  { id: 'month', label: 'Is Mahine (30d)' },
+  { id: 'specific_month', label: 'Specific Month' },
+  { id: 'custom_range', label: 'Date Range' },
+  { id: 'all', label: 'Saara Data (All)' },
 ];
 
-const PERIOD_OPTIONS = [
-  { id: 'today', label: 'Aaj (Today)', icon: '⚡' },
-  { id: 'yesterday', label: 'Kal (Yesterday)', icon: '⏪' },
-  { id: 'week', label: 'Is Hafte (7 Days)', icon: '🗓️' },
-  { id: 'month', label: 'Is Mahine (30 Days)', icon: '📊' },
-  { id: 'specific_month', label: 'Specific Month', icon: '📆' },
-  { id: 'custom_range', label: 'Custom Dates', icon: '🎯' },
-  { id: 'all', label: 'Saara Data (All)', icon: '🌐' },
+const CATEGORY_FILTERS = [
+  { id: 'all', label: 'Saari Leads (All)' },
+  { id: 'New Lead', label: '🟡 New' },
+  { id: 'Contacted', label: '🔵 Active' },
+  { id: 'Qualified', label: '🟣 Qualified' },
+  { id: 'Follow-up', label: '⏰ Follow-up' },
+  { id: 'Meeting', label: '🤝 Meeting' },
+  { id: 'No Response', label: '📵 No Reply' },
+  { id: 'Deal Won', label: '🟢 Won' },
+  { id: 'Lost', label: '🔴 Lost' },
 ];
 
 function getStageCategory(stage) {
@@ -65,6 +63,12 @@ function formatDateReadable(rawVal) {
     minute: '2-digit',
     hour12: true,
   });
+}
+
+function parseDealVal(raw) {
+  if (!raw) return 0;
+  const val = typeof raw === 'string' ? parseFloat(raw.replace(/[^0-9.]/g, '')) : Number(raw);
+  return isNaN(val) ? 0 : val;
 }
 
 function csvEscape(val) {
@@ -93,22 +97,29 @@ export default function ExportLeadsModal({
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
   }, []);
 
-  const [period, setPeriod] = useState('week');
+  const [period, setPeriod] = useState('today');
+  const [specificDate, setSpecificDate] = useState(todayStr);
   const [specificMonth, setSpecificMonth] = useState(currentMonthStr);
   const [startDate, setStartDate] = useState(todayStr);
   const [endDate, setEndDate] = useState(todayStr);
-  const [selectedStatuses, setSelectedStatuses] = useState([]); // empty = All Statuses
+  const [categoryFilter, setCategoryFilter] = useState('all');
   const [channelFilter, setChannelFilter] = useState(selectedChannel || 'all');
   const [serviceFilter, setServiceFilter] = useState('all');
-  const [exportFormat, setExportFormat] = useState('xlsx'); // 'xlsx' | 'csv'
-  const [includeStatusActivityInPeriod, setIncludeStatusActivityInPeriod] = useState(true);
-  const [downloadSuccess, setDownloadSuccess] = useState(null);
+  const [toastMsg, setToastMsg] = useState(null);
 
-  // Sync default channel when modal opens
+  const reminders = useMemo(() => {
+    try {
+      const saved = localStorage.getItem('crm_schedule_reminders');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  }, [isOpen]);
+
   useEffect(() => {
     if (isOpen) {
       setChannelFilter(selectedChannel || 'all');
-      setDownloadSuccess(null);
+      setToastMsg(null);
     }
   }, [isOpen, selectedChannel]);
 
@@ -122,12 +133,6 @@ export default function ExportLeadsModal({
     return map;
   }, [channels]);
 
-  const toggleStatus = (statusId) => {
-    setSelectedStatuses((prev) =>
-      prev.includes(statusId) ? prev.filter((s) => s !== statusId) : [...prev, statusId]
-    );
-  };
-
   const matchesDateInPeriod = (dateObj) => {
     if (!dateObj) return false;
     const now = new Date();
@@ -140,6 +145,12 @@ export default function ExportLeadsModal({
       const yStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 0, 0, 0, 0);
       const yEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 23, 59, 59, 999);
       return dateObj >= yStart && dateObj <= yEnd;
+    }
+    if (period === 'specific_date' && specificDate) {
+      const y = dateObj.getFullYear();
+      const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+      const d = String(dateObj.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}` === specificDate.trim();
     }
     if (period === 'week') {
       const cutoff = new Date(startOfToday);
@@ -168,14 +179,10 @@ export default function ExportLeadsModal({
     return false;
   };
 
-  const filteredLeads = useMemo(() => {
+  // Base channel + service filter
+  const baseLeads = useMemo(() => {
     return leads.filter((l) => {
-      // 1. Channel filter
-      if (channelFilter !== 'all' && l.channel !== channelFilter) {
-        return false;
-      }
-
-      // 2. Service filter
+      if (channelFilter !== 'all' && l.channel !== channelFilter) return false;
       if (serviceFilter !== 'all') {
         const sm = getServiceMeta(l.serviceInterest);
         const matchService =
@@ -183,355 +190,375 @@ export default function ExportLeadsModal({
           String(l.serviceInterest || '').toLowerCase().includes(serviceFilter.toLowerCase());
         if (!matchService) return false;
       }
-
-      // 3. Period filter
-      if (period !== 'all') {
-        const arrivalDate = getLeadFirstDate(l);
-        const statusDate = parseLeadDate(l.statusUpdatedAt);
-        const lastMsgDate = parseLeadDate(l.rawLastMessageAt || l.lastMessageAt);
-
-        const matchesArrival = matchesDateInPeriod(arrivalDate);
-        const matchesActivity =
-          includeStatusActivityInPeriod &&
-          (matchesDateInPeriod(statusDate) || matchesDateInPeriod(lastMsgDate));
-
-        if (!matchesArrival && !matchesActivity) return false;
-      }
-
-      // 4. Status / Tag filter
-      if (selectedStatuses.length > 0) {
-        const stageCat = getStageCategory(l.stage);
-        const tags = Array.isArray(l.tags) ? l.tags : [];
-        const matchesAnyStatus = selectedStatuses.some((st) => {
-          if (st === 'Follow-up') {
-            return tags.some((t) => /follow-?up/i.test(t)) || /follow-?up/i.test(l.stage || '');
-          }
-          if (st === 'Meeting') {
-            return tags.some((t) => /meet|zoom|call schedule/i.test(t)) || /meet/i.test(l.stage || '');
-          }
-          if (st === 'No Response') {
-            return tags.some((t) => /no respon|no reply|ghost/i.test(t)) || /no respon/i.test(l.stage || '');
-          }
-          return stageCat === st;
-        });
-        if (!matchesAnyStatus) return false;
-      }
-
       return true;
     });
-  }, [leads, channelFilter, serviceFilter, period, specificMonth, startDate, endDate, selectedStatuses, includeStatusActivityInPeriod]);
+  }, [leads, channelFilter, serviceFilter]);
 
-  // Summary counts for preview & summary sheet
-  const statusBreakdown = useMemo(() => {
-    const counts = {
-      'New Lead': 0,
-      'Contacted': 0,
-      'Qualified': 0,
-      'Proposal Sent': 0,
-      'Deal Won': 0,
-      'Lost': 0,
-    };
-    const values = {
-      'New Lead': 0,
-      'Contacted': 0,
-      'Qualified': 0,
-      'Proposal Sent': 0,
-      'Deal Won': 0,
-      'Lost': 0,
-    };
+  // Arrival leads (matches Dashboard Total & New)
+  const arrivalLeads = useMemo(() => {
+    if (period === 'all') return baseLeads;
+    return baseLeads.filter((l) => matchesDateInPeriod(getLeadFirstDate(l)));
+  }, [baseLeads, period, specificDate, specificMonth, startDate, endDate]);
 
-    filteredLeads.forEach((l) => {
-      const cat = getStageCategory(l.stage);
-      counts[cat] = (counts[cat] || 0) + 1;
-      const val = typeof l.dealValue === 'string'
-        ? parseFloat(l.dealValue.replace(/[^0-9.]/g, ''))
-        : Number(l.dealValue);
-      if (!isNaN(val) && val > 0) {
-        values[cat] = (values[cat] || 0) + val;
+  // Status-active leads (arrived in period OR status/tag updated in period — matches Dashboard Qualified/Follow-up/Meeting/No Reply/Won/Lost)
+  const statusLeads = useMemo(() => {
+    if (period === 'all') return baseLeads;
+    return baseLeads.filter((l) => {
+      if (matchesDateInPeriod(getLeadFirstDate(l))) return true;
+      if (period === 'specific_date') {
+        return isLeadStatusActiveInPeriod(l, 'custom', specificDate);
       }
+      if (period === 'today') return isLeadStatusActiveInPeriod(l, 'today');
+      if (period === 'yesterday') return isLeadStatusActiveInPeriod(l, 'yesterday');
+      if (period === 'week') return isLeadStatusActiveInPeriod(l, '7days');
+      if (period === 'month') return isLeadStatusActiveInPeriod(l, '30days');
+      return matchesDateInPeriod(parseLeadDate(l.statusUpdatedAt));
     });
+  }, [baseLeads, period, specificDate, specificMonth, startDate, endDate]);
 
-    return { counts, values };
-  }, [filteredLeads]);
+  // Exact Dashboard-aligned category buckets
+  const buckets = useMemo(() => {
+    const activeList = arrivalLeads.filter((l) => getStageCategory(l.stage) === 'Contacted');
+    const qualifiedList = statusLeads.filter((l) => getStageCategory(l.stage) === 'Qualified');
+    const followUpList = statusLeads.filter(
+      (l) =>
+        l.tags?.some((t) => t.trim().toLowerCase() === 'follow-up') ||
+        /^follow-?up$/i.test(l.stage || '') ||
+        reminders.some((r) => !r.completed && r.leadId === l.id)
+    );
+    const meetingList = statusLeads.filter(
+      (l) =>
+        l.tags?.some((t) => /meet|zoom|call schedule/i.test(t)) ||
+        /meet/i.test(l.stage || '')
+    );
+    const noReplyList = statusLeads.filter(
+      (l) =>
+        l.tags?.some((t) => /no respon|no reply|ghost/i.test(t)) ||
+        /no respon/i.test(l.stage || '')
+    );
+    const wonList = statusLeads.filter((l) => getStageCategory(l.stage) === 'Deal Won');
+    const lostList = statusLeads.filter((l) => getStageCategory(l.stage) === 'Lost');
 
-  const getPeriodLabel = () => {
-    if (period === 'today') return `Today_${todayStr}`;
+    return {
+      total: arrivalLeads,
+      newLeads: arrivalLeads,
+      active: activeList,
+      qualified: qualifiedList,
+      followUp: followUpList,
+      meeting: meetingList,
+      noReply: noReplyList,
+      won: wonList,
+      lost: lostList,
+    };
+  }, [arrivalLeads, statusLeads, reminders]);
+
+  const exportList = useMemo(() => {
+    if (categoryFilter === 'all') {
+      // Combine arrivalLeads + statusLeads uniquely so all categorized clients are included
+      const map = new Map();
+      arrivalLeads.forEach((l) => map.set(l.id, l));
+      statusLeads.forEach((l) => map.set(l.id, l));
+      return Array.from(map.values());
+    }
+    if (categoryFilter === 'New Lead') return buckets.newLeads;
+    if (categoryFilter === 'Contacted') return buckets.active;
+    if (categoryFilter === 'Qualified') return buckets.qualified;
+    if (categoryFilter === 'Follow-up') return buckets.followUp;
+    if (categoryFilter === 'Meeting') return buckets.meeting;
+    if (categoryFilter === 'No Response') return buckets.noReply;
+    if (categoryFilter === 'Deal Won') return buckets.won;
+    if (categoryFilter === 'Lost') return buckets.lost;
+    return arrivalLeads;
+  }, [categoryFilter, arrivalLeads, statusLeads, buckets]);
+
+  const getPeriodDisplay = () => {
+    if (period === 'today') return `Today (${todayStr})`;
     if (period === 'yesterday') return 'Yesterday';
-    if (period === 'week') return 'Last_7_Days';
-    if (period === 'month') return 'Last_30_Days';
-    if (period === 'specific_month') return `Month_${specificMonth}`;
-    if (period === 'custom_range') return `${startDate}_to_${endDate}`;
-    return 'All_Time';
+    if (period === 'specific_date') return specificDate;
+    if (period === 'week') return 'Last 7 Days';
+    if (period === 'month') return 'Last 30 Days';
+    if (period === 'specific_month') return `Month ${specificMonth}`;
+    if (period === 'custom_range') return `${startDate} to ${endDate}`;
+    return 'All Time';
   };
 
-  const handleDownload = () => {
-    if (filteredLeads.length === 0) return;
+  const mapLeadRow = (l, idx) => ({
+    'Sr #': idx + 1,
+    'Client Name': l.name || l.phone || 'Customer',
+    'Phone Number': l.phone || '',
+    'Status': getStageCategory(l.stage),
+    'Tags': Array.isArray(l.tags) && l.tags.length > 0 ? l.tags.join(', ') : '',
+    'Service Interest': l.serviceInterest || 'Not Specified',
+    'Deal Value': parseDealVal(l.dealValue),
+    'Currency': l.currency || 'PKR',
+    'WhatsApp Line': channelLookup[l.channel] || l.channelName || 'WhatsApp',
+    'Assigned Agent': l.assignedTo || 'Unassigned',
+    'First Message Date': formatDateReadable(getLeadFirstDate(l)),
+    'Last Message Date': formatDateReadable(l.rawLastMessageAt || l.lastMessageAt),
+    'Last Message': (l.lastMessage || '').replace(/\r?\n/g, ' ').slice(0, 180),
+  });
 
-    const statusTag = selectedStatuses.length === 0
-      ? 'All_Statuses'
-      : selectedStatuses.map((s) => s.replace(/\s+/g, '')).join('_');
-    const fileNameBase = `AmazFast_Leads_${getPeriodLabel()}_${statusTag}`;
+  const buildSummaryRows = () => {
+    const sumVal = (arr) => arr.reduce((acc, x) => acc + parseDealVal(x.dealValue), 0);
+    return [
+      { Section: 'Report Period', Count: getPeriodDisplay(), Description: `Exported by ${currentUser?.name || 'Admin'} on ${new Date().toLocaleString()}`, DealValue: '' },
+      { Section: 'WhatsApp Line', Count: channelFilter === 'all' ? 'Saare Numbers' : (channelLookup[channelFilter] || channelFilter), Description: serviceFilter === 'all' ? 'All Services' : serviceFilter, DealValue: '' },
+      { Section: '', Count: '', Description: '', DealValue: '' },
+      { Section: 'Kul / Total', Count: buckets.total.length, Description: 'Tamaam Aayi Hui Leads', DealValue: sumVal(buckets.total) },
+      { Section: 'Naye / New', Count: buckets.newLeads.length, Description: 'Pehla Msg Aaya Hai', DealValue: sumVal(buckets.newLeads) },
+      { Section: 'Active / Contacted', Count: buckets.active.length, Description: 'Rabta Hua (Chat Chalu)', DealValue: sumVal(buckets.active) },
+      { Section: 'Genuine / Qualified', Count: buckets.qualified.length, Description: 'Genuine Quality Buyers', DealValue: sumVal(buckets.qualified) },
+      { Section: 'Follow-up', Count: buckets.followUp.length, Description: 'Follow-up Call / Message', DealValue: sumVal(buckets.followUp) },
+      { Section: 'Meeting', Count: buckets.meeting.length, Description: 'Kin Se Meeting Hai', DealValue: sumVal(buckets.meeting) },
+      { Section: 'Pending / No Reply', Count: buckets.noReply.length, Description: 'Jawab Nahi Aaya', DealValue: sumVal(buckets.noReply) },
+      { Section: 'Sales / Won', Count: buckets.won.length, Description: 'Closed Deals', DealValue: sumVal(buckets.won) },
+      { Section: 'Rejected / Lost', Count: buckets.lost.length, Description: 'Unqualified / Lost', DealValue: sumVal(buckets.lost) },
+    ];
+  };
 
-    const rows = filteredLeads.map((l, idx) => {
-      const chDisplay = channelLookup[l.channel] || l.channelName || 'WhatsApp';
-      const numericDeal = typeof l.dealValue === 'string'
-        ? parseFloat(l.dealValue.replace(/[^0-9.]/g, '')) || 0
-        : Number(l.dealValue) || 0;
+  const colWidths = [
+    { wch: 6 },
+    { wch: 24 },
+    { wch: 18 },
+    { wch: 15 },
+    { wch: 22 },
+    { wch: 24 },
+    { wch: 12 },
+    { wch: 10 },
+    { wch: 24 },
+    { wch: 16 },
+    { wch: 22 },
+    { wch: 22 },
+    { wch: 40 },
+  ];
 
-      return {
-        'Sr #': idx + 1,
-        'Client Name': l.name || l.phone || 'Customer',
-        'Phone Number': l.phone || '',
-        'WhatsApp Line': chDisplay,
-        'Status / Stage': getStageCategory(l.stage),
-        'Service Interest': l.serviceInterest || 'Not Specified',
-        'Tags': Array.isArray(l.tags) && l.tags.length > 0 ? l.tags.join(', ') : '',
-        'Deal Value': numericDeal,
-        'Currency': l.currency || 'PKR',
-        'Assigned Agent': l.assignedTo || 'Unassigned',
-        'First Contact Date': formatDateReadable(getLeadFirstDate(l)),
-        'Last Message Date': formatDateReadable(l.rawLastMessageAt || l.lastMessageAt),
-        'Status Updated Date': formatDateReadable(l.statusUpdatedAt),
-        'Last Message Preview': (l.lastMessage || '').replace(/\r?\n/g, ' ').slice(0, 200),
-      };
-    });
-
-    if (exportFormat === 'csv') {
-      const headers = Object.keys(rows[0]);
-      const csvLines = [
-        headers.map(csvEscape).join(','),
-        ...rows.map((r) => headers.map((h) => csvEscape(r[h])).join(',')),
-      ];
-      // UTF-8 BOM so Excel opens Urdu/emojis/names cleanly
-      const blob = new Blob(['\uFEFF' + csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${fileNameBase}.csv`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      setDownloadSuccess(`${fileNameBase}.csv (${rows.length} leads)`);
-      return;
-    }
-
-    // Excel (.xlsx) with multiple sheets: Leads Data + Summary Report
+  const handleDownloadXlsx = () => {
     const wb = XLSX.utils.book_new();
 
-    const wsLeads = XLSX.utils.json_to_sheet(rows);
-    wsLeads['!cols'] = [
-      { wch: 6 },   // Sr #
-      { wch: 24 },  // Client Name
-      { wch: 18 },  // Phone
-      { wch: 24 },  // Line
-      { wch: 16 },  // Status
-      { wch: 26 },  // Service
-      { wch: 24 },  // Tags
-      { wch: 12 },  // Deal Value
-      { wch: 10 },  // Currency
-      { wch: 18 },  // Agent
-      { wch: 22 },  // First Contact
-      { wch: 22 },  // Last Msg
-      { wch: 22 },  // Status Updated
-      { wch: 45 },  // Preview
-    ];
-    XLSX.utils.book_append_sheet(wb, wsLeads, 'Leads Data');
+    // 1. Summary Sheet (matches Dashboard cards 100%)
+    const wsSummary = XLSX.utils.json_to_sheet(buildSummaryRows());
+    wsSummary['!cols'] = [{ wch: 24 }, { wch: 18 }, { wch: 36 }, { wch: 16 }];
+    XLSX.utils.book_append_sheet(wb, wsSummary, 'Summary');
 
-    const summaryRows = [
-      { Metric: 'Report Period', Value: getPeriodLabel().replace(/_/g, ' '), Details: '' },
-      { Metric: 'Status Filter', Value: selectedStatuses.length === 0 ? 'All Statuses' : selectedStatuses.join(', '), Details: '' },
-      { Metric: 'WhatsApp Line', Value: channelFilter === 'all' ? 'All Lines' : (channelLookup[channelFilter] || channelFilter), Details: '' },
-      { Metric: 'Service Filter', Value: serviceFilter === 'all' ? 'All Services' : serviceFilter, Details: '' },
-      { Metric: 'Total Exported Leads', Value: rows.length, Details: '' },
-      { Metric: 'Exported By', Value: currentUser?.name || 'Admin', Details: new Date().toLocaleString() },
-      { Metric: '', Value: '', Details: '' },
-      { Metric: '--- STATUS BREAKDOWN ---', Value: 'Count', Details: 'Total Deal Value' },
-      ...Object.entries(statusBreakdown.counts).map(([stageName, cnt]) => ({
-        Metric: stageName,
-        Value: cnt,
-        Details: statusBreakdown.values[stageName] || 0,
-      })),
-    ];
+    // 2. Main Clients List
+    const mainRows = exportList.map(mapLeadRow);
+    const wsClients = XLSX.utils.json_to_sheet(mainRows.length > 0 ? mainRows : [{ Info: 'No leads matched this filter' }]);
+    wsClients['!cols'] = colWidths;
+    XLSX.utils.book_append_sheet(wb, wsClients, 'All Clients');
 
-    const wsSummary = XLSX.utils.json_to_sheet(summaryRows);
-    wsSummary['!cols'] = [{ wch: 28 }, { wch: 30 }, { wch: 24 }];
-    XLSX.utils.book_append_sheet(wb, wsSummary, 'Summary Report');
+    // 3. Separate tabs per category when exporting All
+    if (categoryFilter === 'all') {
+      const extraTabs = [
+        { name: 'Qualified', list: buckets.qualified },
+        { name: 'Follow-up', list: buckets.followUp },
+        { name: 'Meeting', list: buckets.meeting },
+        { name: 'No Reply', list: buckets.noReply },
+        { name: 'Won', list: buckets.won },
+        { name: 'Lost', list: buckets.lost },
+      ];
+      extraTabs.forEach((tab) => {
+        if (tab.list.length > 0) {
+          const ws = XLSX.utils.json_to_sheet(tab.list.map(mapLeadRow));
+          ws['!cols'] = colWidths;
+          XLSX.utils.book_append_sheet(wb, ws, tab.name);
+        }
+      });
+    }
 
-    XLSX.writeFile(wb, `${fileNameBase}.xlsx`);
-    setDownloadSuccess(`${fileNameBase}.xlsx (${rows.length} leads)`);
+    const safePeriod = getPeriodDisplay().replace(/[^a-zA-Z0-9_-]+/g, '_');
+    const fileName = `AmazFast_Report_${safePeriod}.xlsx`;
+    XLSX.writeFile(wb, fileName);
+    setToastMsg(`Excel file download ho gayi: ${fileName} (Google Sheets mein direct upload/open ho jayegi)`);
+  };
+
+  const handleDownloadCsv = () => {
+    const summary = buildSummaryRows();
+    const rows = exportList.map(mapLeadRow);
+
+    const lines = [];
+    lines.push(['SUMMARY REPORT', getPeriodDisplay(), '', ''].map(csvEscape).join(','));
+    lines.push(['Category', 'Count', 'Details', 'Deal Value'].map(csvEscape).join(','));
+    summary.slice(3).forEach((s) => {
+      lines.push([s.Section, s.Count, s.Description, s.DealValue].map(csvEscape).join(','));
+    });
+    lines.push('');
+
+    if (rows.length > 0) {
+      const headers = Object.keys(rows[0]);
+      lines.push(headers.map(csvEscape).join(','));
+      rows.forEach((r) => {
+        lines.push(headers.map((h) => csvEscape(r[h])).join(','));
+      });
+    }
+
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const safePeriod = getPeriodDisplay().replace(/[^a-zA-Z0-9_-]+/g, '_');
+    const fileName = `AmazFast_Report_${safePeriod}.csv`;
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    setToastMsg(`CSV file download ho gayi: ${fileName}`);
+  };
+
+  const handleCopyForGoogleSheets = async () => {
+    const summary = buildSummaryRows().slice(3);
+    const rows = exportList.map(mapLeadRow);
+
+    const tsvLines = [];
+    tsvLines.push(`AmazFast CRM Report\t${getPeriodDisplay()}`);
+    tsvLines.push(`Category\tCount\tDetails\tDeal Value`);
+    summary.forEach((s) => {
+      tsvLines.push(`${s.Section}\t${s.Count}\t${s.Description}\t${s.DealValue}`);
+    });
+    tsvLines.push('');
+
+    if (rows.length > 0) {
+      const headers = Object.keys(rows[0]);
+      tsvLines.push(headers.join('\t'));
+      rows.forEach((r) => {
+        tsvLines.push(headers.map((h) => String(r[h] ?? '').replace(/[\t\r\n]+/g, ' ')).join('\t'));
+      });
+    }
+
+    try {
+      await navigator.clipboard.writeText(tsvLines.join('\n'));
+      setToastMsg('Data copy ho gaya! Ab Google Sheets khol kar Ctrl+V dabayein — saare columns & numbers aa jayenge.');
+    } catch {
+      setToastMsg('Copy nahi ho saka, please Excel (.xlsx) download karke Google Sheets mein open karein.');
+    }
   };
 
   if (!isOpen) return null;
 
   return (
     <div
-      className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-3 sm:p-4 animate-fade-in"
+      className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-3 sm:p-4 animate-fade-in"
       onClick={onClose}
     >
       <div
-        className="bg-white rounded-3xl w-full max-w-3xl max-h-[92vh] overflow-hidden shadow-2xl border border-slate-200 flex flex-col animate-scale-in"
+        className="bg-white rounded-2xl w-full max-w-2xl max-h-[92vh] overflow-hidden shadow-2xl border border-slate-200 flex flex-col animate-scale-in"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
-        <div className="px-6 py-4 bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 text-white flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-white/15 backdrop-blur-xs flex items-center justify-center border border-white/20">
-              <FileSpreadsheet className="w-5 h-5 text-white" />
+        {/* Clean Header */}
+        <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-xs">
+              <FileSpreadsheet className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-base sm:text-lg font-extrabold tracking-tight">
-                Export Leads to Excel / CSV
+              <h2 className="text-sm sm:text-base font-extrabold text-slate-900">
+                SpreadSheet / Google Sheets Report
               </h2>
-              <p className="text-[11px] text-emerald-50 font-medium">
-                Week, Month ya Custom Date aur Status (Qualified, Deal Won, etc.) ke hisaab se sheet download karein
+              <p className="text-[11px] text-slate-500 font-medium">
+                Date aur Status chunein — Summary + saare client numbers sheet mein milenge
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-all"
-            title="Band Karein"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-all"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Body */}
-        <div className="p-5 sm:p-6 overflow-y-auto space-y-5 flex-1">
-          {/* 1. Time Period Selector */}
+        {/* Clean Spacious Body */}
+        <div className="p-5 overflow-y-auto space-y-5 flex-1">
+          {/* 1. Date / Period */}
           <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-extrabold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                <Calendar className="w-3.5 h-3.5 text-emerald-600" />
-                1. Waqt Chunein (Week / Month / Custom)
-              </label>
-              <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-600 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={includeStatusActivityInPeriod}
-                  onChange={(e) => setIncludeStatusActivityInPeriod(e.target.checked)}
-                  className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-                />
-                <span>Active/Updated leads bhi shamil karein</span>
-              </label>
+            <label className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+              <Calendar className="w-3.5 h-3.5 text-emerald-600" />
+              1. Date / Waqt Chunein
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {PERIOD_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setPeriod(opt.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all ${
+                    period === opt.id
+                      ? 'bg-slate-900 border-slate-900 text-white'
+                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {PERIOD_OPTIONS.map((opt) => {
-                const active = period === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setPeriod(opt.id)}
-                    className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition-all text-left ${
-                      active
-                        ? 'bg-emerald-50 border-emerald-500 text-emerald-900 shadow-xs ring-1 ring-emerald-500/30'
-                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    <span>{opt.icon}</span>
-                    <span className="truncate">{opt.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+            {period === 'specific_date' && (
+              <div className="flex items-center gap-2 pt-1">
+                <span className="text-xs font-bold text-slate-600">Taareekh:</span>
+                <input
+                  type="date"
+                  value={specificDate}
+                  onChange={(e) => setSpecificDate(e.target.value)}
+                  className="px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-slate-900 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+            )}
 
             {period === 'specific_month' && (
-              <div className="flex items-center gap-3 bg-emerald-50/70 border border-emerald-200 rounded-xl p-3">
-                <span className="text-xs font-bold text-emerald-900">Mahina Chunein:</span>
+              <div className="flex items-center gap-2 pt-1">
+                <span className="text-xs font-bold text-slate-600">Mahina:</span>
                 <input
                   type="month"
                   value={specificMonth}
                   onChange={(e) => setSpecificMonth(e.target.value)}
-                  className="px-3 py-1.5 bg-white border border-emerald-300 rounded-lg text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-500"
+                  className="px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-slate-900 focus:outline-none focus:border-emerald-500"
                 />
               </div>
             )}
 
             {period === 'custom_range' && (
-              <div className="flex flex-wrap items-center gap-3 bg-emerald-50/70 border border-emerald-200 rounded-xl p-3">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold text-emerald-900">Shuru (From):</span>
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-bold text-slate-600">From:</span>
                   <input
                     type="date"
                     value={startDate}
                     onChange={(e) => setStartDate(e.target.value)}
-                    className="px-3 py-1.5 bg-white border border-emerald-300 rounded-lg text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-500"
+                    className="px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-slate-900"
                   />
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold text-emerald-900">Aakhir (To):</span>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-bold text-slate-600">To:</span>
                   <input
                     type="date"
                     value={endDate}
                     onChange={(e) => setEndDate(e.target.value)}
-                    className="px-3 py-1.5 bg-white border border-emerald-300 rounded-lg text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-500"
+                    className="px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-slate-900"
                   />
                 </div>
               </div>
             )}
           </div>
 
-          {/* 2. Status / Qualification Filter */}
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-extrabold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-purple-600" />
-                2. Client Status ke Hisaab se Filter (Multiple Select Kar Sakte Hain)
-              </label>
-              {selectedStatuses.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedStatuses([])}
-                  className="text-[11px] font-bold text-orange-600 hover:text-orange-700 underline"
-                >
-                  Sab Clear Karein (All)
-                </button>
-              )}
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => setSelectedStatuses([])}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
-                  selectedStatuses.length === 0
-                    ? 'bg-slate-900 border-slate-900 text-white shadow-xs'
-                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                {selectedStatuses.length === 0 && <Check className="w-3 h-3" />}
-                <span>Saare Statuses (All)</span>
-              </button>
-
-              {STATUS_OPTIONS.map((st) => {
-                const isSelected = selectedStatuses.includes(st.id);
-                return (
-                  <button
-                    key={st.id}
-                    type="button"
-                    onClick={() => toggleStatus(st.id)}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
-                      isSelected
-                        ? `${st.activeCls} shadow-xs`
-                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <span className={`w-2 h-2 rounded-full ${st.dot}`} />
-                    <span>{st.label}</span>
-                    {isSelected && <Check className="w-3 h-3 ml-0.5" />}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* 3. Channel & Service Filters */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {/* 2. Channel + Service + Status Dropdowns (Clean 3-column grid, zero clutter) */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 mb-1.5 block">
+              <label className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 mb-1 block">
+                Client Status
+              </label>
+              <select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-500"
+              >
+                {CATEGORY_FILTERS.map((cf) => (
+                  <option key={cf.id} value={cf.id}>{cf.label}</option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 mb-1 block">
                 WhatsApp Line
               </label>
               <select
@@ -539,176 +566,111 @@ export default function ExportLeadsModal({
                 onChange={(e) => setChannelFilter(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-500"
               >
-                <option value="all">🌐 Saare Numbers (All Channels)</option>
-                {channels
-                  .filter((c) => c.id !== 'all')
-                  .map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.flag} {formatChannelDisplayName(c)}
-                    </option>
-                  ))}
+                <option value="all">🌐 Saare Numbers</option>
+                {channels.filter((c) => c.id !== 'all').map((c) => (
+                  <option key={c.id} value={c.id}>{c.flag} {formatChannelDisplayName(c)}</option>
+                ))}
               </select>
             </div>
 
             <div>
-              <label className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 mb-1.5 block">
-                Service Interest
+              <label className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 mb-1 block">
+                Service
               </label>
               <select
                 value={serviceFilter}
                 onChange={(e) => setServiceFilter(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-500"
               >
-                <option value="all">💼 Saari Services (All Services)</option>
+                <option value="all">💼 Saari Services</option>
                 {AMAZFAST_SERVICES.map((s) => (
-                  <option key={s.id} value={s.shortLabel}>
-                    {s.label}
-                  </option>
+                  <option key={s.id} value={s.shortLabel}>{s.label}</option>
                 ))}
               </select>
             </div>
           </div>
 
-          {/* 4. Format Selection */}
-          <div className="grid grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => setExportFormat('xlsx')}
-              className={`p-3 rounded-2xl border text-left transition-all flex items-center gap-3 ${
-                exportFormat === 'xlsx'
-                  ? 'bg-emerald-50 border-emerald-500 ring-1 ring-emerald-500/30'
-                  : 'bg-white border-slate-200 hover:bg-slate-50'
-              }`}
-            >
-              <div className={`w-9 h-9 rounded-xl flex items-center justify-center ${
-                exportFormat === 'xlsx' ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-600'
-              }`}>
-                <FileSpreadsheet className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="text-xs font-extrabold text-slate-900">Excel Sheet (.xlsx)</div>
-                <div className="text-[10px] text-slate-500 font-semibold">Leads + Summary Report tabs</div>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setExportFormat('csv')}
-              className={`p-3 rounded-2xl border text-left transition-all flex items-center gap-3 ${
-                exportFormat === 'csv'
-                  ? 'bg-orange-50 border-orange-500 ring-1 ring-orange-500/30'
-                  : 'bg-white border-slate-200 hover:bg-slate-50'
-              }`}
-            >
-              <div className={`w-9 h-9 rounded-xl flex items-center justify-center ${
-                exportFormat === 'csv' ? 'bg-orange-500 text-white' : 'bg-slate-100 text-slate-600'
-              }`}>
-                <FileText className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="text-xs font-extrabold text-slate-900">CSV File (.csv)</div>
-                <div className="text-[10px] text-slate-500 font-semibold">Universal comma-separated format</div>
-              </div>
-            </button>
-          </div>
-
-          {/* 5. Live Preview Banner */}
-          <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Users className="w-4 h-4 text-emerald-600" />
-                <span className="text-xs font-extrabold text-slate-900">
-                  Total Matching Leads: <span className="text-emerald-700 text-sm">{filteredLeads.length}</span>
-                </span>
-              </div>
-              <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
-                <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800">
-                  Qualified: {statusBreakdown.counts['Qualified']}
-                </span>
-                <span className="px-2 py-0.5 rounded-full bg-orange-100 text-orange-800">
-                  Proposal: {statusBreakdown.counts['Proposal Sent']}
-                </span>
-                <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                  Won: {statusBreakdown.counts['Deal Won']}
-                </span>
-                <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">
-                  Contacted: {statusBreakdown.counts['Contacted']}
-                </span>
-                <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
-                  New: {statusBreakdown.counts['New Lead']}
-                </span>
-              </div>
+          {/* 3. Clean 9-Card Summary Grid (Exact numbers that go into Google Sheets Summary) */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                3. Sheet Summary Preview ({getPeriodDisplay()})
+              </span>
+              <span className="text-xs font-extrabold text-emerald-700">
+                Export Rows: {exportList.length} Clients
+              </span>
             </div>
 
-            {filteredLeads.length > 0 ? (
-              <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-                <table className="w-full text-left text-[11px]">
-                  <thead className="bg-slate-100 text-slate-600 font-extrabold uppercase">
-                    <tr>
-                      <th className="px-3 py-2">Client</th>
-                      <th className="px-3 py-2">Phone</th>
-                      <th className="px-3 py-2">Status</th>
-                      <th className="px-3 py-2">Service</th>
-                      <th className="px-3 py-2">Agent</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {filteredLeads.slice(0, 4).map((l) => (
-                      <tr key={l.id} className="text-slate-700">
-                        <td className="px-3 py-1.5 font-bold truncate max-w-[130px]">{l.name || 'Customer'}</td>
-                        <td className="px-3 py-1.5 font-mono">{l.phone}</td>
-                        <td className="px-3 py-1.5 font-bold">{getStageCategory(l.stage)}</td>
-                        <td className="px-3 py-1.5 truncate max-w-[140px]">{l.serviceInterest || '—'}</td>
-                        <td className="px-3 py-1.5">{l.assignedTo || 'Unassigned'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                {filteredLeads.length > 4 && (
-                  <div className="px-3 py-1.5 bg-slate-50 text-[10px] font-bold text-slate-500 text-center border-t border-slate-100">
-                    + aur {filteredLeads.length - 4} leads Excel/CSV sheet mein shamil hongi
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="text-center py-4 text-xs font-bold text-slate-500">
-                Is filter mein koi lead nahi mili. Waqt ya Status filter change karein.
-              </div>
-            )}
+            <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+              {[
+                { label: '📊 Total', count: buckets.total.length, cls: 'bg-slate-50 border-slate-200 text-slate-900' },
+                { label: '🟡 New', count: buckets.newLeads.length, cls: 'bg-amber-50/70 border-amber-200 text-amber-900' },
+                { label: '🔵 Active', count: buckets.active.length, cls: 'bg-blue-50/70 border-blue-200 text-blue-900' },
+                { label: '🟣 Qualified', count: buckets.qualified.length, cls: 'bg-purple-50/70 border-purple-200 text-purple-900' },
+                { label: '⏰ Follow-up', count: buckets.followUp.length, cls: 'bg-cyan-50/70 border-cyan-200 text-cyan-900' },
+                { label: '🤝 Meeting', count: buckets.meeting.length, cls: 'bg-sky-50/70 border-sky-200 text-sky-900' },
+                { label: '📵 No Reply', count: buckets.noReply.length, cls: 'bg-slate-100 border-slate-200 text-slate-800' },
+                { label: '🟢 Won', count: buckets.won.length, cls: 'bg-emerald-50/70 border-emerald-200 text-emerald-900' },
+                { label: '🔴 Lost', count: buckets.lost.length, cls: 'bg-rose-50/70 border-rose-200 text-rose-900' },
+              ].map((item) => (
+                <div key={item.label} className={`rounded-xl border px-3 py-2 ${item.cls}`}>
+                  <div className="text-[10px] font-bold opacity-80 truncate">{item.label}</div>
+                  <div className="text-base font-black leading-tight mt-0.5">{item.count}</div>
+                </div>
+              ))}
+            </div>
           </div>
 
-          {downloadSuccess && (
-            <div className="flex items-center gap-2 px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-900 text-xs font-bold">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>Download ho gayi: {downloadSuccess}</span>
+          {toastMsg && (
+            <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>{toastMsg}</span>
+              </div>
+              <a
+                href="https://sheets.new"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold hover:bg-emerald-700 shrink-0"
+              >
+                <span>Open Google Sheets</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
             </div>
           )}
         </div>
 
-        {/* Footer */}
-        <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3 shrink-0">
+        {/* Clean Action Footer */}
+        <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
-            onClick={onClose}
-            className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-200 transition-all"
+            onClick={handleCopyForGoogleSheets}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 transition-all"
+            title="Copy karke seedha Google Sheets mein Ctrl+V karein"
           >
-            Band Karein
+            <Copy className="w-3.5 h-3.5 text-slate-600" />
+            <span>Copy for Google Sheets</span>
           </button>
-          <button
-            type="button"
-            disabled={filteredLeads.length === 0}
-            onClick={handleDownload}
-            className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-extrabold text-white shadow-md transition-all ${
-              filteredLeads.length === 0
-                ? 'bg-slate-300 cursor-not-allowed shadow-none'
-                : 'bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 shadow-emerald-600/25'
-            }`}
-          >
-            <Download className="w-4 h-4" />
-            <span>
-              Download {exportFormat === 'xlsx' ? 'Excel (.xlsx)' : 'CSV (.csv)'} ({filteredLeads.length})
-            </span>
-          </button>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleDownloadCsv}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 transition-all"
+            >
+              <FileText className="w-3.5 h-3.5 text-orange-600" />
+              <span>CSV</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDownloadXlsx}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold text-white bg-emerald-600 hover:bg-emerald-700 shadow-sm transition-all"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Download Excel (.xlsx)</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

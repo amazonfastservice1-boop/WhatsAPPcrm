@@ -9,7 +9,10 @@ import {
   Copy,
   CheckCircle2,
   ExternalLink,
-  Check
+  Check,
+  Loader2,
+  Sparkles,
+  Settings
 } from 'lucide-react';
 import {
   formatChannelDisplayName,
@@ -106,6 +109,16 @@ export default function ExportLeadsModal({
   const [channelFilter, setChannelFilter] = useState(selectedChannel || 'all');
   const [serviceFilter, setServiceFilter] = useState('all');
   const [toastMsg, setToastMsg] = useState(null);
+  const [googleScriptUrl, setGoogleScriptUrl] = useState(() => {
+    try {
+      return localStorage.getItem('crm_google_sheets_webhook') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [showGoogleSetup, setShowGoogleSetup] = useState(false);
+  const [isCreatingGoogleSheet, setIsCreatingGoogleSheet] = useState(false);
+  const [createdSheetUrl, setCreatedSheetUrl] = useState(null);
 
   const reminders = useMemo(() => {
     try {
@@ -120,6 +133,7 @@ export default function ExportLeadsModal({
     if (isOpen) {
       setChannelFilter(selectedChannel || 'all');
       setToastMsg(null);
+      setCreatedSheetUrl(null);
     }
   }, [isOpen, selectedChannel]);
 
@@ -427,9 +441,155 @@ export default function ExportLeadsModal({
 
     try {
       await navigator.clipboard.writeText(tsvLines.join('\n'));
-      setToastMsg('Data copy ho gaya! Ab Google Sheets khol kar Ctrl+V dabayein — saare columns & numbers aa jayenge.');
+      window.open('https://sheets.new', '_blank', 'noopener,noreferrer');
+      setToastMsg('Data copy ho gaya aur Google Sheets khul gayi! Sheet mein click karke Ctrl+V dabayein.');
     } catch {
       setToastMsg('Copy nahi ho saka, please Excel (.xlsx) download karke Google Sheets mein open karein.');
+    }
+  };
+
+  const handleDownloadGoogleDoc = () => {
+    const summary = buildSummaryRows().slice(3);
+    const rows = exportList.map(mapLeadRow);
+    const escHtml = (v) =>
+      String(v ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+
+    const html = `<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>AmazFast CRM Report - ${escHtml(getPeriodDisplay())}</title>
+<style>
+  body { font-family: Arial, sans-serif; color: #1e293b; padding: 24px; }
+  h1 { color: #0f172a; font-size: 20px; margin-bottom: 4px; }
+  .meta { color: #475569; font-size: 12px; margin-bottom: 18px; }
+  h2 { font-size: 15px; color: #065f46; margin-top: 20px; margin-bottom: 8px; }
+  table { border-collapse: collapse; width: 100%; margin-bottom: 20px; font-size: 11px; }
+  th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }
+  th { background-color: #0f172a; color: #ffffff; font-weight: bold; }
+  tr:nth-child(even) td { background-color: #f8fafc; }
+</style>
+</head>
+<body>
+  <h1>AmazFast WhatsApp CRM Report</h1>
+  <div class="meta">Period: <b>${escHtml(getPeriodDisplay())}</b> | Exported: ${escHtml(new Date().toLocaleString())} | Total Clients: <b>${rows.length}</b></div>
+  <h2>Dashboard Summary</h2>
+  <table>
+    <thead><tr><th>Category</th><th>Count</th><th>Description</th><th>Deal Value</th></tr></thead>
+    <tbody>
+      ${summary.map((s) => `<tr><td><b>${escHtml(s.Section)}</b></td><td><b>${escHtml(s.Count)}</b></td><td>${escHtml(s.Description)}</td><td>${escHtml(s.DealValue)}</td></tr>`).join('')}
+    </tbody>
+  </table>
+  <h2>Clients List (${rows.length})</h2>
+  <table>
+    <thead><tr><th>#</th><th>Client Name</th><th>Phone Number</th><th>Status</th><th>Tags</th><th>Service</th><th>Agent</th><th>First Message</th></tr></thead>
+    <tbody>
+      ${rows.map((r) => `<tr><td>${r['Sr #']}</td><td>${escHtml(r['Client Name'])}</td><td>${escHtml(r['Phone Number'])}</td><td>${escHtml(r['Status'])}</td><td>${escHtml(r['Tags'])}</td><td>${escHtml(r['Service Interest'])}</td><td>${escHtml(r['Assigned Agent'])}</td><td>${escHtml(r['First Message Date'])}</td></tr>`).join('')}
+    </tbody>
+  </table>
+</body>
+</html>`;
+
+    const blob = new Blob(['\uFEFF', html], { type: 'application/msword;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const safePeriod = getPeriodDisplay().replace(/[^a-zA-Z0-9_-]+/g, '_');
+    const fileName = `AmazFast_GoogleDoc_${safePeriod}.doc`;
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    setToastMsg(`Google Doc (.doc) download ho gayi: ${fileName}`);
+  };
+
+  const APPS_SCRIPT_CODE = `function doPost(e) {
+  var data = JSON.parse(e.postData.contents);
+  var ss = SpreadsheetApp.create(data.title || 'AmazFast CRM Report');
+  var summarySheet = ss.getActiveSheet();
+  summarySheet.setName('Summary');
+  summarySheet.appendRow(['Category', 'Count', 'Details', 'Deal Value']);
+  summarySheet.getRange(1, 1, 1, 4).setFontWeight('bold').setBackground('#0f172a').setFontColor('#ffffff');
+  data.summary.forEach(function(r) {
+    summarySheet.appendRow([r.Section, r.Count, r.Description, r.DealValue]);
+  });
+  summarySheet.autoResizeColumns(1, 4);
+
+  function addTab(name, rows) {
+    if (!rows || rows.length === 0) return;
+    var sh = ss.insertSheet(name);
+    var headers = Object.keys(rows[0]);
+    sh.appendRow(headers);
+    sh.getRange(1, 1, 1, headers.length).setFontWeight('bold').setBackground('#065f46').setFontColor('#ffffff');
+    sh.setFrozenRows(1);
+    var values = rows.map(function(row) {
+      return headers.map(function(h) { return row[h] !== undefined ? row[h] : ''; });
+    });
+    sh.getRange(2, 1, values.length, headers.length).setValues(values);
+    sh.autoResizeColumns(1, headers.length);
+  }
+
+  addTab('All Clients', data.clients);
+  if (data.tabs) {
+    data.tabs.forEach(function(t) { addTab(t.name, t.rows); });
+  }
+  return ContentService.createTextOutput(JSON.stringify({ ok: true, url: ss.getUrl() })).setMimeType(ContentService.MimeType.JSON);
+}`;
+
+  const handleSaveGoogleUrl = (val) => {
+    setGoogleScriptUrl(val);
+    try {
+      localStorage.setItem('crm_google_sheets_webhook', val.trim());
+    } catch {}
+  };
+
+  const handleAutoCreateGoogleSheet = async () => {
+    const cleanUrl = googleScriptUrl.trim();
+    if (!cleanUrl || !cleanUrl.startsWith('https://script.google.com/')) {
+      setShowGoogleSetup(true);
+      setToastMsg('Pehle neeche 1-Time Google Setup mein apna Apps Script Web App URL paste karein.');
+      return;
+    }
+
+    setIsCreatingGoogleSheet(true);
+    setCreatedSheetUrl(null);
+    try {
+      const payload = {
+        title: `AmazFast Report - ${getPeriodDisplay()}`,
+        summary: buildSummaryRows().slice(3),
+        clients: exportList.map(mapLeadRow),
+        tabs: categoryFilter === 'all'
+          ? [
+              { name: 'Qualified', rows: buckets.qualified.map(mapLeadRow) },
+              { name: 'Follow-up', rows: buckets.followUp.map(mapLeadRow) },
+              { name: 'Meeting', rows: buckets.meeting.map(mapLeadRow) },
+              { name: 'No Reply', rows: buckets.noReply.map(mapLeadRow) },
+              { name: 'Won', rows: buckets.won.map(mapLeadRow) },
+              { name: 'Lost', rows: buckets.lost.map(mapLeadRow) },
+            ].filter((t) => t.rows.length > 0)
+          : [],
+      };
+
+      const res = await fetch(cleanUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      if (json?.url) {
+        setCreatedSheetUrl(json.url);
+        setToastMsg('Google Sheet automatically ban gayi hai!');
+        window.open(json.url, '_blank', 'noopener,noreferrer');
+      } else {
+        setToastMsg('Google Sheet ban gayi, lekin URL wapas nahi aaya. Google Drive check karein.');
+      }
+    } catch (err) {
+      setToastMsg('Google Apps Script error: URL aur "Anyone" access check karein.');
+      setShowGoogleSetup(true);
+    } finally {
+      setIsCreatingGoogleSheet(false);
     }
   };
 
@@ -622,41 +782,93 @@ export default function ExportLeadsModal({
           </div>
 
           {toastMsg && (
-            <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold">
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span>{toastMsg}</span>
               </div>
               <a
-                href="https://sheets.new"
+                href={createdSheetUrl || 'https://sheets.new'}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold hover:bg-emerald-700 shrink-0"
               >
-                <span>Open Google Sheets</span>
+                <span>{createdSheetUrl ? 'Open Created Sheet' : 'Open Google Sheets'}</span>
                 <ExternalLink className="w-3 h-3" />
               </a>
+            </div>
+          )}
+
+          {/* Optional 1-Time Google Apps Script Auto-Create Setup */}
+          {showGoogleSetup && (
+            <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-3.5 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-extrabold text-blue-950">1-Time Google Auto-Sheet Setup (Sirf 1 Minute)</span>
+                <button
+                  type="button"
+                  onClick={() => setShowGoogleSetup(false)}
+                  className="text-[11px] font-bold text-blue-700 hover:underline"
+                >
+                  Hide
+                </button>
+              </div>
+              <ol className="list-decimal pl-4 space-y-1 text-[11px] text-blue-900 font-medium">
+                <li>
+                  <a href="https://script.new" target="_blank" rel="noopener noreferrer" className="underline font-bold">script.new</a> kholein aur neeche wala code paste karein.
+                </li>
+                <li><b>Deploy → New deployment → Web app</b> (Execute as: <b>Me</b>, Who has access: <b>Anyone</b>).</li>
+                <li>Web App URL copy karke yahan paste karein — phir hamesha 1 click par Google Sheet khud ban jayegi!</li>
+              </ol>
+              <div className="flex gap-2">
+                <input
+                  type="url"
+                  value={googleScriptUrl}
+                  onChange={(e) => handleSaveGoogleUrl(e.target.value)}
+                  placeholder="https://script.google.com/macros/s/.../exec"
+                  className="flex-1 px-3 py-1.5 bg-white border border-blue-300 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:border-blue-500"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(APPS_SCRIPT_CODE);
+                    setToastMsg('Apps Script code copy ho gaya! script.new mein paste karein.');
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px] shrink-0"
+                >
+                  Copy Script
+                </button>
+              </div>
             </div>
           )}
         </div>
 
         {/* Clean Action Footer */}
         <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={handleCopyForGoogleSheets}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 transition-all"
-            title="Copy karke seedha Google Sheets mein Ctrl+V karein"
-          >
-            <Copy className="w-3.5 h-3.5 text-slate-600" />
-            <span>Copy for Google Sheets</span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleCopyForGoogleSheets}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 transition-all"
+              title="Data copy karein aur seedha sheets.new kholein"
+            >
+              <Copy className="w-3.5 h-3.5 text-slate-600" />
+              <span>Copy &amp; Open Sheets</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowGoogleSetup((v) => !v)}
+              className="p-2 rounded-xl text-slate-500 hover:text-slate-800 hover:bg-slate-200/70 transition-all"
+              title="Google Auto-Sheet Setup"
+            >
+              <Settings className="w-3.5 h-3.5" />
+            </button>
+          </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleDownloadCsv}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 transition-all"
+              className="flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 transition-all"
             >
               <FileText className="w-3.5 h-3.5 text-orange-600" />
               <span>CSV</span>
@@ -664,11 +876,34 @@ export default function ExportLeadsModal({
 
             <button
               type="button"
+              onClick={handleDownloadGoogleDoc}
+              className="flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-bold text-blue-700 bg-blue-50 border border-blue-200 hover:bg-blue-100 transition-all"
+            >
+              <FileText className="w-3.5 h-3.5 text-blue-600" />
+              <span>Google Doc</span>
+            </button>
+
+            <button
+              type="button"
               onClick={handleDownloadXlsx}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold text-white bg-emerald-600 hover:bg-emerald-700 shadow-sm transition-all"
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-300 hover:bg-emerald-100 transition-all"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Download Excel (.xlsx)</span>
+              <span>Excel (.xlsx)</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isCreatingGoogleSheet}
+              onClick={handleAutoCreateGoogleSheet}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold text-white bg-emerald-600 hover:bg-emerald-700 shadow-sm transition-all disabled:opacity-60"
+            >
+              {isCreatingGoogleSheet ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5" />
+              )}
+              <span>{isCreatingGoogleSheet ? 'Ban Rahi Hai...' : 'Auto Google Sheet'}</span>
             </button>
           </div>
         </div>
